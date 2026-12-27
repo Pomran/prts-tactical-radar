@@ -135,29 +135,60 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
-    // Orbit pointer & wheel interaction
+    // Orbit pointer, two-finger pinch-to-zoom, and wheel interaction
+    const activePointers = new Map<number, { x: number; y: number }>();
     let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
+    let pinchStartDist = 0;
+    let pinchStartZoom = 1;
+
+    const getPinchDist = () => {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return 0;
+      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    };
+
     const onPointerDown = (e: PointerEvent) => {
-      drag = {
-        x: e.clientX,
-        y: e.clientY,
-        yaw: stage.orbit.yaw,
-        pitch: stage.orbit.pitch,
-      };
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {
         /* ignore */
       }
+      if (activePointers.size === 1) {
+        drag = {
+          x: e.clientX,
+          y: e.clientY,
+          yaw: stage.orbit.yaw,
+          pitch: stage.orbit.pitch,
+        };
+      } else if (activePointers.size === 2) {
+        drag = null;
+        pinchStartDist = getPinchDist();
+        pinchStartZoom = stage.orbit.zoom;
+      }
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (activePointers.size === 2 && pinchStartDist > 0) {
+        const curDist = getPinchDist();
+        if (curDist > 0) {
+          const ratio = pinchStartDist / curDist;
+          stage.orbit.zoom = Math.max(0.55, Math.min(1.65, pinchStartZoom * ratio));
+          lastInputRef.current = performance.now() / 1000;
+        }
+        return;
+      }
       if (!drag) return;
       stage.orbit.yaw = drag.yaw - (e.clientX - drag.x) * 0.008;
       stage.orbit.pitch = Math.max(-0.22, Math.min(0.82, drag.pitch + (e.clientY - drag.y) * 0.005));
       lastInputRef.current = performance.now() / 1000;
     };
-    const onPointerUp = () => {
-      drag = null;
+    const onPointerUp = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) pinchStartDist = 0;
+      if (activePointers.size === 0) drag = null;
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -353,7 +384,7 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
       {/* Live WebGL Canvas */}
       <canvas
         ref={canvasRef}
-        className={`w-full h-full block cursor-grab active:cursor-grabbing transition-opacity duration-300 ${
+        className={`w-full h-full block touch-none cursor-grab active:cursor-grabbing transition-opacity duration-300 ${
           loading || loadError ? 'opacity-15' : 'opacity-100'
         }`}
       />
@@ -411,12 +442,12 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
         </div>
       )}
 
-      {/* HUD Controls: top-right on cinema stage, bottom-center floating dock on compact/sidebar modals */}
+      {/* HUD Controls: bottom-center dock on mobile/compact modals, top-right on desktop cinema */}
       {showControls && (
         <div
           className={`absolute z-10 flex flex-wrap gap-1 ${
             variant === 'cinema'
-              ? 'top-2.5 right-2.5 justify-end'
+              ? 'bottom-2 left-2 right-2 justify-center md:top-2.5 md:bottom-auto md:left-auto md:right-2.5 md:justify-end'
               : 'bottom-2 left-2 right-2 justify-center'
           }`}
         >

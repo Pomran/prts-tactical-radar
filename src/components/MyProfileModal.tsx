@@ -145,8 +145,8 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in select-none">
-      <div className="relative w-full max-w-4xl bg-[#0d1420] border border-[#00e5ff]/50 rounded-lg shadow-[0_0_40px_rgba(0,229,255,0.22)] overflow-hidden font-mono text-slate-200 flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-[500] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm animate-in fade-in select-none">
+      <div className="relative w-full max-w-4xl bg-[#0d1420] border-t sm:border border-[#00e5ff]/50 rounded-t-2xl sm:rounded-lg shadow-[0_0_40px_rgba(0,229,255,0.22)] overflow-hidden font-mono text-slate-200 flex flex-col max-h-[92dvh] pb-safe">
         {/* Header */}
         <div className="bg-[#121c2c] border-b border-[#00e5ff]/30 px-4 py-3 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">

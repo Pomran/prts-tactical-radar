@@ -766,42 +766,44 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
 
         {/* Active View Panel */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
-          {/* VIEW 1: DOSSIER (Cinematic 3D Showcase + Filmstrip Roster) */}
+          {/* VIEW 1: DOSSIER (Mobile: stacked unobstructed 3D top + dossier below; Desktop: full-bleed cinematic split) */}
           {view === 'dossier' && activeRecord && (
             <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-              {/* Top Cinematic 3D Stage & Floating Dossier HUD */}
-              <div className="relative flex-1 min-h-[360px] overflow-hidden bg-[#060910]">
+              {/* Top Stage + Dossier Container */}
+              <div className="relative flex-1 min-h-0 flex flex-col md:block overflow-y-auto md:overflow-hidden bg-[#060910]">
                 {/* Oversized Typographic Backdrop */}
                 <div
-                  className="absolute inset-x-0 top-1/2 -translate-y-1/2 text-center pointer-events-none select-none overflow-hidden whitespace-nowrap font-black tracking-tight opacity-[0.045] text-white"
+                  className="hidden md:block absolute inset-x-0 top-1/2 -translate-y-1/2 text-center pointer-events-none select-none overflow-hidden whitespace-nowrap font-black tracking-tight opacity-[0.045] text-white"
                   style={{ fontSize: 'clamp(72px, 14vw, 200px)' }}
                 >
                   {(activeRecord.appellation || activeRecord.nameEn || activeRecord.name).toUpperCase()}
                 </div>
 
-                {/* Live 3D Stage (wideTargetOffsetX shifts model slightly right so left HUD stays clear) */}
-                <Suspense
-                  fallback={
-                    <div className="w-full h-full flex flex-col items-center justify-center text-[#00e5ff] text-xs gap-2">
-                      <Box size={28} className="animate-pulse" />
-                      <span>正在启动 PRTS 全息投影引擎...</span>
-                    </div>
-                  }
-                >
-                  <Operator3DStage
-                    record={activeRecord}
-                    accentColor={chapterAccent}
-                    variant="cinema"
-                    wideTargetOffsetX={-2.1}
-                    pulseTrigger={pulseTrigger}
-                    onMotionInfo={setMotionDetails}
-                    className="w-full h-full"
-                  />
-                </Suspense>
+                {/* Live 3D Stage: dedicated top canvas on mobile (<md), full-bleed on desktop (md+) */}
+                <div className="relative h-[42vh] min-h-[240px] shrink-0 md:h-full md:w-full">
+                  <Suspense
+                    fallback={
+                      <div className="w-full h-full flex flex-col items-center justify-center text-[#00e5ff] text-xs gap-2">
+                        <Box size={28} className="animate-pulse" />
+                        <span>正在启动 PRTS 全息投影引擎...</span>
+                      </div>
+                    }
+                  >
+                    <Operator3DStage
+                      record={activeRecord}
+                      accentColor={chapterAccent}
+                      variant="cinema"
+                      wideTargetOffsetX={-2.1}
+                      pulseTrigger={pulseTrigger}
+                      onMotionInfo={setMotionDetails}
+                      className="w-full h-full"
+                    />
+                  </Suspense>
+                </div>
 
-                {/* Left Floating PRTS Dossier Overlay */}
-                <div className="absolute left-3 sm:left-6 bottom-3 sm:bottom-5 top-12 w-[calc(100%-24px)] sm:w-[370px] md:w-[410px] pointer-events-none flex flex-col justify-between z-10">
-                  <div className="pointer-events-auto space-y-2.5 bg-[#090e17]/78 backdrop-blur-md border border-slate-800/90 rounded-lg p-3.5 sm:p-4 shadow-2xl max-h-full overflow-y-auto">
+                {/* Dossier Info Card: stacked smoothly below 3D stage on mobile, floating translucent HUD on desktop */}
+                <div className="p-3 md:p-0 md:absolute md:left-6 md:bottom-5 md:top-12 md:w-[390px] lg:w-[410px] md:pointer-events-none flex flex-col justify-between z-10">
+                  <div className="md:pointer-events-auto space-y-2.5 bg-[#090e17]/90 md:bg-[#090e17]/78 backdrop-blur-md border border-slate-800/90 rounded-lg p-3.5 sm:p-4 shadow-2xl md:max-h-full md:overflow-y-auto">
                     {/* Code + Stars + Index */}
                     <div className="flex items-center justify-between gap-2 text-[10px]">
                       <div className="flex items-center gap-2">

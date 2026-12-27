@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { PRTSNavbar, type NavTab } from './components/PRTSNavbar';
+import { PRTSNavbar, PRTSMobileBottomNav, type NavTab } from './components/PRTSNavbar';
 import { RadarView } from './components/RadarView';
 import { DoctorListView } from './components/DoctorListView';
 import { CommsLogModal } from './components/CommsLogModal';
@@ -1042,6 +1042,28 @@ export default function App() {
             onSendSanity={handleSendSanity}
             onSendInvite={(doc) => handleSendInvite(doc)}
             onExchangeClue={(doc) => handleSendClue(doc, 7)}
+            onSendGreet={(doc, msg) => {
+              addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, `地图互动 ➔ ${doc.name}：${msg}`);
+              lastInteractAtRef.current = Date.now();
+              radarApi.interact({
+                type: 'PING',
+                fromDoctorId: myProfile.id,
+                fromDoctorName: myProfile.name,
+                fromAssistantName: myProfile.assistant.cnName,
+                toDoctorId: doc.id,
+                message: msg,
+              });
+            }}
+            onSyncWalkedPosition={(lat, lng) => {
+              const jitter = applyJitter(lat, lng, myProfile.offsetRadiusMeters || 300);
+              setMyProfile((prev) => {
+                const next = { ...prev, lat, lng, jitterLat: jitter.lat, jitterLng: jitter.lng };
+                profileRef.current = next;
+                return next;
+              });
+              setLocationName(`3D 巡逻信标 [${lat.toFixed(4)}, ${lng.toFixed(4)}]`);
+              setTimeout(() => pushPresence(lat, lng), 30);
+            }}
             onRefreshScan={() => handleManualRefresh()}
             filter={filter}
             setFilter={setFilter}
@@ -1083,6 +1105,15 @@ export default function App() {
         {activeTab === 'logs' && <CommsLogModal logs={commsLogs} onClearLogs={() => setCommsLogs([])} />}
       </main>
 
+      {/* Native Mobile Thumb-Zone Bottom Tab Bar */}
+      <PRTSMobileBottomNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        nearbyCount={filteredDoctors.length}
+        consoleModelCount={CONSOLE_SUMMARY.models}
+        unreadLogs={commsLogs.length}
+      />
+
       {selectedDoctor && (
         <DoctorDetailModal
           doctor={selectedDoctor}
@@ -1117,7 +1148,7 @@ export default function App() {
         <FriendLinksModal isOpen={isFriendLinksModalOpen} onClose={() => setIsFriendLinksModalOpen(false)} />
       )}
 
-      <footer className="w-full border-t border-slate-800/80 bg-[#0a0e13]/95 px-3 py-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-slate-500 font-mono">
+      <footer className="hidden md:flex w-full border-t border-slate-800/80 bg-[#0a0e13]/95 px-3 py-1.5 flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-slate-500 font-mono">
         <span>PRTS 方舟雷达 × 全息干员库 · 非商业同人项目</span>
         <a
           href="https://github.com/Douglath/arknights-character-console"

@@ -170,7 +170,7 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
               <span className="text-white font-black tracking-wider text-sm font-mono flex items-center gap-1">
                 PRTS <span className="text-[#00e5ff]">方舟雷达</span>
               </span>
-              <span className="px-1.5 py-0.2 bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/30 text-[9px] font-mono rounded">
+              <span className="hidden sm:inline-block px-1.5 py-0.2 bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/30 text-[9px] font-mono rounded">
                 v4.0 HOLO
               </span>
             </div>
@@ -183,44 +183,69 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
           </div>
         </div>
 
-        {/* Mobile quick icons */}
-        <div className="flex md:hidden items-center gap-1.5">
+        {/* Mobile quick icons (clean 48px bar — main tabs live in bottom bar on mobile) */}
+        <div className="flex md:hidden items-center gap-1.5 shrink-0">
+          <button
+            onClick={() => {
+              onToggleCamouflage();
+              prtsAudio.playClick();
+            }}
+            className={`p-1.5 border rounded flex items-center transition-colors shrink-0 ${
+              myProfile.isCamouflaged
+                ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-300'
+                : 'bg-amber-950/70 border-amber-500/60 text-amber-300'
+            }`}
+            title={myProfile.isCamouflaged ? '战术迷彩: ON' : '战术迷彩: OFF'}
+          >
+            {myProfile.isCamouflaged ? <ShieldCheck size={14} /> : <ShieldAlert size={14} />}
+          </button>
           <button
             onClick={() => {
               prtsAudio.playClick();
               onToggleBeacon();
             }}
-            className={`p-1.5 border rounded flex items-center gap-1 transition-colors ${
+            className={`p-1.5 border rounded flex items-center transition-colors shrink-0 ${
               beaconActive
                 ? 'bg-[#ffde00]/20 border-[#ffde00]/60 text-[#ffde00]'
-                : 'bg-slate-900 border-slate-700 text-slate-500'
+                : 'bg-slate-900 border-slate-700 text-slate-400'
             }`}
             title={beaconActive ? '撤收常驻信标' : '部署常驻信标'}
           >
-            <Radio size={15} className={beaconActive ? 'animate-pulse' : ''} />
+            <Radio size={14} className={beaconActive ? 'animate-pulse' : ''} />
           </button>
           <button
             onClick={() => setIsAudioMenuOpen((prev) => !prev)}
-            className={`p-1.5 border rounded flex items-center gap-1 transition-colors ${
+            className={`p-1.5 border rounded flex items-center transition-colors shrink-0 ${
               isMuted
                 ? 'bg-slate-900 border-slate-700 text-slate-500'
                 : 'bg-[#00e5ff]/15 border-[#00e5ff]/50 text-[#00e5ff]'
             }`}
             title="音效控制"
           >
-            {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            {isMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+          <button
+            onClick={() => {
+              prtsAudio.playClick();
+              onOpenFriendLinks();
+            }}
+            className="p-1.5 border rounded bg-cyan-950/50 border-cyan-700/50 text-cyan-300 shrink-0"
+            title="友情链接"
+          >
+            <Globe size={14} />
           </button>
           <button
             onClick={onOpenProfile}
-            className="p-1 bg-[#00e5ff]/20 border border-[#00e5ff] rounded flex items-center"
+            className="w-7 h-7 p-0.5 bg-[#00e5ff]/20 border border-[#00e5ff] rounded-full flex items-center justify-center shrink-0 overflow-hidden"
+            title="个人终端配置"
           >
-            <img src={myProfile.assistant.avatar} alt="Avatar" className="w-5 h-5 rounded-full object-cover object-top" />
+            <img src={myProfile.assistant.avatar} alt="Avatar" className="w-full h-full rounded-full object-cover object-top" />
           </button>
         </div>
       </div>
 
-      {/* Middle: Navigation Tabs */}
-      <nav className="flex items-center gap-1 overflow-x-auto w-full md:w-auto min-w-0 py-1 md:py-0 border-t md:border-t-0 border-slate-800/60 justify-start">
+      {/* Middle: Desktop Navigation Tabs (Mobile uses dedicated Bottom Tab Bar) */}
+      <nav className="hidden md:flex items-center gap-1 min-w-0 justify-start">
         <button
           onClick={() => handleTabChange('radar')}
           className={`px-2.5 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
@@ -599,3 +624,72 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
     </header>
   );
 };
+
+interface PRTSMobileBottomNavProps {
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
+  nearbyCount: number;
+  consoleModelCount?: number;
+  unreadLogs?: number;
+}
+
+export const PRTSMobileBottomNav: React.FC<PRTSMobileBottomNavProps> = ({
+  activeTab,
+  setActiveTab,
+  nearbyCount,
+  consoleModelCount = 426,
+  unreadLogs = 0,
+}) => {
+  const items: Array<{
+    id: NavTab;
+    label: string;
+    Icon: React.FC<{ size?: number; className?: string }>;
+    badge?: number | string;
+    activeClass: string;
+  }> = [
+    { id: 'radar', label: '雷达', Icon: Radar, activeClass: 'text-[#00e5ff]' },
+    { id: 'list', label: '名录', Icon: Users, badge: nearbyCount > 0 ? nearbyCount : undefined, activeClass: 'text-[#00e5ff]' },
+    { id: 'console', label: '3D 全息库', Icon: Box, badge: consoleModelCount, activeClass: 'text-[#ffde00]' },
+    { id: 'logs', label: '密话', Icon: Radio, badge: unreadLogs > 0 ? unreadLogs : undefined, activeClass: 'text-[#c084fc]' },
+  ];
+
+  return (
+    <nav
+      aria-label="主导航"
+      className="md:hidden w-full shrink-0 bg-[#0b1018]/98 border-t border-[#00e5ff]/25 backdrop-blur-md pb-safe z-50"
+    >
+      <div className="grid grid-cols-4 h-14">
+        {items.map(({ id, label, Icon, badge, activeClass }) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                setActiveTab(id);
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 font-mono transition-colors ${
+                active ? `${activeClass} font-bold` : 'text-slate-400 active:text-slate-200'
+              }`}
+            >
+              {active && (
+                <span className="absolute top-0 inset-x-4 h-[2px] rounded-full bg-current shadow-[0_0_8px_currentColor]" />
+              )}
+              <div className="relative">
+                <Icon size={18} className={active && id === 'radar' ? 'animate-spin' : ''} />
+                {badge !== undefined && (
+                  <span className="absolute -top-1.5 -right-3.5 min-w-[16px] px-1 h-4 rounded-full bg-[#0f1a2c] border border-current text-[9px] font-bold flex items-center justify-center leading-none">
+                    {badge}
+                  </span>
+                )}
+              </div>
+              <span className="text-[10px] leading-none">{label}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+  );
+};
+
