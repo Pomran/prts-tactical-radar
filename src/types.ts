@@ -1,24 +1,34 @@
 export type ServerRegion = 'CN_OFFICIAL' | 'CN_BILIBILI' | 'GLOBAL' | 'JP' | 'KR' | 'TW';
 
-export type OperatorClass = 
-  | 'Vanguard' 
-  | 'Guard' 
-  | 'Sniper' 
-  | 'Caster' 
-  | 'Defender' 
-  | 'Medic' 
-  | 'Supporter' 
+export type OperatorClass =
+  | 'Vanguard'
+  | 'Guard'
+  | 'Sniper'
+  | 'Caster'
+  | 'Defender'
+  | 'Medic'
+  | 'Supporter'
   | 'Specialist';
 
-export type Faction = 
-  | 'Rhodes Island' 
-  | 'Lungmen' 
-  | 'Kjerag' 
-  | 'Penguin Logistics' 
-  | 'Abyssal Hunters' 
-  | 'Kazimierz' 
-  | 'Victoria' 
-  | 'Ursus' 
+export type ConsoleProfCode =
+  | 'PIONEER'
+  | 'WARRIOR'
+  | 'TANK'
+  | 'SNIPER'
+  | 'CASTER'
+  | 'MEDIC'
+  | 'SUPPORT'
+  | 'SPECIAL';
+
+export type Faction =
+  | 'Rhodes Island'
+  | 'Lungmen'
+  | 'Kjerag'
+  | 'Penguin Logistics'
+  | 'Abyssal Hunters'
+  | 'Kazimierz'
+  | 'Victoria'
+  | 'Ursus'
   | 'Sarkaz'
   | 'Rhine Lab'
   | 'Sui'
@@ -43,18 +53,88 @@ export type Faction =
   | 'Monster Hunter'
   | 'Dungeon Meshi';
 
+export interface ConsoleModelRecord {
+  key: string;
+  asset: string;
+  glb: string;
+  glbSha256: string;
+  model: string;
+  form: string;
+  person: string;
+  name: string;
+  nameEn: string | null;
+  personName: string;
+  alt: boolean;
+  rarity: 6 | 5 | 4 | 3 | 2 | 1;
+  prof: ConsoleProfCode;
+  profZh: string;
+  sub: string | null;
+  pos: 'MELEE' | 'RANGED' | null;
+  code: string | null;
+  appellation: string | null;
+  usage: string | null;
+  desc: string | null;
+  region: string | null;
+  factions: string[];
+  ip: string | null;
+  ipId: string | null;
+  chapter: string;
+  colors: string[];
+  variants: number;
+}
+
+export interface ConsoleChapterSummary {
+  id: string;
+  zh: string;
+  en: string;
+  models: number;
+  forms: number;
+}
+
+export interface ConsoleRosterSummary {
+  models: number;
+  forms: number;
+  persons: number;
+  alternateForms: number;
+  formsWithoutModel: string[];
+  catalogForms: number;
+  byRarity: Record<string, number>;
+  byProfession: Record<string, number>;
+  byChapter: ConsoleChapterSummary[];
+  regions: Record<string, number>;
+}
+
+export interface ConsoleRosterData {
+  schema: string;
+  identityRule: string;
+  summary: ConsoleRosterSummary;
+  records: ConsoleModelRecord[];
+}
+
 export interface Operator {
   id: string;
   name: string;
   cnName: string;
   rarity: 6 | 5 | 4 | 3 | 2 | 1;
   classType: OperatorClass;
-  faction: Faction;
-  avatar: string; // SVG or data URL
+  faction: Faction | string;
+  avatar: string; // High-res 3D WebP portrait or SVG data URL
+  fallbackAvatar?: string; // SVG fallback when portrait cannot load
   color: string;
   quote: string;
   masterySkill?: string;
   moduleLevel?: number;
+  // 3D Character Console metadata (present for all 426 modeled operators/forms)
+  modelAsset?: string;
+  modelKey?: string;
+  modelGlb?: string;
+  characterFormId?: string;
+  personId?: string;
+  operatorCode?: string | null;
+  chapter?: string;
+  isAlter?: boolean;
+  collabIp?: string | null;
+  has3DModel?: boolean;
 }
 
 export interface DoctorProfile {
@@ -95,6 +175,8 @@ export interface DoctorProfile {
   isBeacon?: boolean;
   /** Beacon message left by an offline doctor. */
   beaconMessage?: string;
+  /** Simulated drill target (本地战术演习模拟目标) — only when drill mode is active. */
+  isDrillTarget?: boolean;
 }
 
 export interface RadarFilter {
@@ -123,6 +205,10 @@ export interface TacticalInteraction {
 /** Wire format for an operator (assistant/support) over HTTP + WS. */
 export interface WireOperator {
   opId?: string;
+  /** Optional 3D console asset ID (roster.json `asset`) for cross-version 3D model resolution. */
+  modelAsset?: string;
+  /** Optional 3D console unique key (roster.json `key`). */
+  modelKey?: string;
   dataUrl?: string;
   name: string;
   cnName: string;
@@ -180,3 +266,6 @@ export interface PromptTemplate {
   negativePrompt?: string;
   params: string;
 }
+
+export type StageMotionMode = 'idle' | 'run' | 'rig';
+export type StageDisplayMode = 'standard' | 'hologram';

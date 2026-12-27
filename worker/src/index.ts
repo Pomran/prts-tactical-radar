@@ -447,6 +447,42 @@ export default {
       }
     }
 
+    // 3D GLB model & portrait CDN route backed by Cloudflare R2 (MODELS_BUCKET)
+    if (
+      (request.method === 'GET' || request.method === 'HEAD') &&
+      (url.pathname.startsWith('/models/') || url.pathname.startsWith('/console/portraits/'))
+    ) {
+      if (!env.MODELS_BUCKET) {
+        return new Response('R2 MODELS_BUCKET not configured', { status: 404 });
+      }
+      const key = url.pathname.replace(/^\/+/, '');
+      if (!/^(models\/[a-zA-Z0-9_-]+\.glb|console\/portraits\/[a-zA-Z0-9_-]+\.webp)$/.test(key)) {
+        return new Response('Invalid asset key', { status: 400 });
+      }
+      const object = await env.MODELS_BUCKET.get(key);
+      if (!object) {
+        return new Response('Model not found', { status: 404 });
+      }
+      const etag = object.httpEtag;
+      if (etag && request.headers.get('If-None-Match') === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
+      }
+      const headers = new Headers();
+      headers.set('Content-Type', key.endsWith('.glb') ? 'model/gltf-binary' : 'image/webp');
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      headers.set('Access-Control-Allow-Origin', '*');
+      if (etag) headers.set('ETag', etag);
+      if (object.size !== undefined) headers.set('Content-Length', String(object.size));
+      return new Response(request.method === 'HEAD' ? null : object.body, { headers });
+    }
+
     // 404 for unknown non-API routes
     return new Response('Not Found', { status: 404 });
   },

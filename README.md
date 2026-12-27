@@ -31,12 +31,16 @@ Fork → 建分支 → 改代码 → 提 PR → CI 自动检查 → 审阅 → �
 
 ## Features
 
-- **Radar Display**: Interactive radar showing nearby Doctors on a map using Leaflet
-- **Operator Selection**: Choose your favorite operator as your assistant/avatar
+- **Radar Display**: Interactive radar showing nearby Doctors on a map using Leaflet (with 3D-rendered WebP operator portraits and optional offline Tactical Drill mode)
+- **3D Holographic Character Console (v4.0 Fusion)**: Integrated [arknights-character-console](https://github.com/Douglath/arknights-character-console) with **426 3D GLB voxel models / 423 forms (including 38 alters)**, Three.js interactive holographic stage (`Idle / Run / Rig_Test / Hologram Shader / Skeleton`), Dossier/Index/Panorama views, GLB download & standalone offline HTML export
+- **Live 3D Doctor Dossiers & Profile Preview**: Inspect nearby Doctors' assistant & support units in real-time 3D with interactive animation bursts on Sanity Potion / Invite / Clue exchanges
+- **Operator Selection**: Choose from **430+ fused operators & alternate forms** as your assistant/avatar
 - **Privacy Controls**: Camouflage mode to hide your exact location
-- **Real-time Updates**: Manual sonar refresh to see nearby Doctors
-- **Geolocation**: Automatic location detection via browser GPS or IP fallback
+- **Real-time Updates**: WebSocket presence (Durable Objects) + persistent beacons (D1)
+- **Cloudflare R2 Model Hosting**: Production `/models/*.glb` serving via `MODELS_BUCKET` R2 binding (zero egress fees) + automated `npm run assets:setup` and `npm run assets:upload-r2` scripts
 - **PRTS-themed UI**: Authentic Arknights interface design with radar animations
+
+> **3D 模型资源归属**：本项目的 3D 体素干员模型与渲染缩略图来自非官方同人项目 [Douglath/arknights-character-console](https://github.com/Douglath/arknights-character-console)，遵循 [CC BY-NC 4.0（署名—非商业性使用）](https://creativecommons.org/licenses/by-nc/4.0/deed.zh-hans) 许可。运行 `npm run assets:setup` 即可自动拉取本地开发所需的全部 426 尊模型，生产环境运行 `npm run assets:upload-r2` 上传至 Cloudflare R2。
 
 ## Tech Stack
 

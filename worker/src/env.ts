@@ -9,6 +9,8 @@ export interface Env {
   PRESENCE: DurableObjectNamespace;
   /** D1 for Level 2/3 persistence: user profiles, last-seen, inbox. */
   DB: D1Database;
+  /** Optional Cloudflare R2 bucket storing 3D GLB models & WebP portraits (models/*.glb). */
+  MODELS_BUCKET?: R2Bucket;
   /** Gaode (AMap) WebService REST API key. Set via Secret (production) or .dev.vars (local). */
   GAODE_KEY?: string;
 }

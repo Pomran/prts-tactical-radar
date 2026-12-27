@@ -46,6 +46,8 @@ interface RadarViewProps {
   onSetOffsetRadius: (radiusMeters: number) => void;
   onSetBeaconBroadcastRadius: (radiusKm: number) => void;
   onSetBroadcastVisibility: (vis: 'all' | 'radius') => void;
+  drillMode?: boolean;
+  onToggleDrillMode?: () => void;
 }
 
 export const RadarView: React.FC<RadarViewProps> = ({
@@ -65,6 +67,8 @@ export const RadarView: React.FC<RadarViewProps> = ({
   onSetOffsetRadius,
   onSetBeaconBroadcastRadius,
   onSetBroadcastVisibility,
+  drillMode = false,
+  onToggleDrillMode,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
@@ -216,7 +220,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
 
           <!-- Commander Portrait Frame with Sharp Tactical Border -->
           <div class="w-12 h-12 rounded-full border-2 border-[#ffde00] bg-[#0c121d] p-0.5 overflow-hidden relative z-10 transition-transform group-hover:scale-105 duration-150">
-            <img src="${myProfile.assistant.avatar}" class="w-full h-full object-cover rounded-full" />
+            <img src="${esc(myProfile.assistant.avatar)}" class="w-full h-full object-cover object-top rounded-full" />
           </div>
 
           <!-- Sharp Tactical Tag -->
@@ -236,8 +240,9 @@ export const RadarView: React.FC<RadarViewProps> = ({
       });
 
       const selfMarker = L.marker([myLat, myLng], { icon: selfIcon, zIndexOffset: 1000 });
-      selfMarker.bindPopup(`
-        <div class="p-3 bg-[#0f1724] text-white font-mono rounded border border-[#ffde00]/50 text-xs min-w-[210px]">
+      const selfPopupEl = document.createElement('div');
+      selfPopupEl.className = 'p-3 bg-[#0f1724] text-white font-mono rounded border border-[#ffde00]/50 text-xs min-w-[220px]';
+      selfPopupEl.innerHTML = `
           <div class="flex items-center justify-between border-b border-slate-700/60 pb-1.5 mb-2">
             <span class="font-bold text-[#ffde00]">${esc(myProfile.name)}</span>
             <span class="text-[10px] text-slate-400">Lv.${myProfile.level}</span>
@@ -248,11 +253,24 @@ export const RadarView: React.FC<RadarViewProps> = ({
           <div class="text-[10px] text-slate-400 mb-2">
             <b>理智:</b> <span class="text-[#ffde00] font-bold">${myProfile.sanity.current}/${myProfile.sanity.max}</span>
           </div>
-          <div class="text-[9px] ${myProfile.isCamouflaged ? 'text-emerald-400 bg-emerald-950/40 border-emerald-500/30' : 'text-amber-400 bg-amber-950/40 border-amber-500/30'} p-1.5 rounded border">
+          <div class="text-[9px] ${myProfile.isCamouflaged ? 'text-emerald-400 bg-emerald-950/40 border-emerald-500/30' : 'text-amber-400 bg-amber-950/40 border-amber-500/30'} p-1.5 rounded border mb-2">
             ${myProfile.isCamouflaged ? `🛡️ 战术迷彩生效中：对外广播伪装信标 (±${activeRadius}m 随机扰动)` : '⚠️ 战术迷彩未开启：正在广播精确物理信标'}
           </div>
-        </div>
-      `);
+          <button id="popup-self-dossier" class="w-full py-1.5 bg-[#00e5ff]/15 hover:bg-[#00e5ff]/30 text-[#00e5ff] border border-[#00e5ff]/50 rounded text-[10px] font-bold transition-colors">
+            🧊 查看我的 3D 全息档案
+          </button>
+      `;
+      selfMarker.bindPopup(selfPopupEl);
+      selfMarker.on('popupopen', () => {
+        const btn = document.getElementById('popup-self-dossier');
+        if (btn) {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            onSelectDoctor(myProfile);
+            map.closePopup();
+          };
+        }
+      });
       markersGroupRef.current.addLayer(selfMarker);
 
       // 2. Nearby Doctors Markers (Clean, Sharp Tactical Markers)
@@ -271,7 +289,10 @@ export const RadarView: React.FC<RadarViewProps> = ({
               class="w-10 h-10 rounded-full border-2 bg-[#0c121d] p-0.5 relative z-10 transition-transform group-hover:scale-110 duration-150" 
               style="border-color: ${accentColor};"
             >
-              <img src="${esc(doc.assistant.avatar)}" class="w-full h-full object-cover rounded-full" />
+              <img src="${esc(doc.assistant.avatar)}" class="w-full h-full object-cover object-top rounded-full" />
+              ${doc.assistant.has3DModel ? `
+                <span class="absolute -top-1 -left-1 px-1 text-[7px] font-black rounded bg-[#080d16] text-[#00e5ff] border border-[#00e5ff]/60 leading-tight">3D</span>
+              ` : ''}
               ${isOnline ? `
                 <span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#0c121d]"></span>
               ` : isBeacon ? `
@@ -323,7 +344,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
           </div>
 
           <div class="flex items-center gap-2 mb-2 bg-[#121c2b] p-1.5 rounded border border-slate-800">
-            <img src="${esc(doc.assistant.avatar)}" class="w-8 h-8 rounded-full border border-[${safeColor(doc.assistant.color)}]" />
+            <img src="${esc(doc.assistant.avatar)}" class="w-8 h-8 rounded-full object-cover object-top border border-[${safeColor(doc.assistant.color)}]" />
             <div class="text-[10px] leading-tight">
               <div class="text-[#00e5ff] font-bold">${esc(doc.assistant.cnName)} · ${esc(doc.assistant.name)}</div>
               <div class="text-[9px] text-slate-400">${esc(doc.assistant.masterySkill || '精二专三')}</div>
@@ -351,7 +372,7 @@ export const RadarView: React.FC<RadarViewProps> = ({
               ⚡ 赠送理智顶剂
             </button>
             <button id="popup-dossier-${doc.id}" class="py-1.5 bg-[#00e5ff]/15 hover:bg-[#00e5ff]/30 text-[#00e5ff] border border-[#00e5ff]/50 rounded text-[10px] flex items-center justify-center gap-1 transition-colors font-bold">
-              📄 查看完整档案
+              🧊 3D 全息档案
             </button>
           </div>
         `;
@@ -443,6 +464,24 @@ export const RadarView: React.FC<RadarViewProps> = ({
           >
             <RotateCw size={14} className={isScanning ? 'animate-spin' : ''} />
           </button>
+
+          {onToggleDrillMode && (
+            <button
+              onClick={() => {
+                prtsAudio.playClick();
+                onToggleDrillMode();
+              }}
+              className={`px-2 py-1 rounded text-[10px] font-mono font-bold border transition-all flex items-center gap-1 ${
+                drillMode
+                  ? 'bg-amber-400/20 text-amber-300 border-amber-400/60 shadow-[0_0_10px_rgba(251,191,36,0.2)]'
+                  : 'bg-slate-900/80 text-slate-400 border-slate-700 hover:text-slate-200'
+              }`}
+              title="开启/关闭本地战术演习模拟目标，便于离线或单人时体验 3D 博士档案与雷达互动"
+            >
+              <Sparkles size={11} />
+              <span>{drillMode ? '演习信号: ON' : '演习模拟'}</span>
+            </button>
+          )}
         </div>
 
         {/* Center/Right Controls: Tactical Camouflage Switch, Beacon Broadcast Setting, and Filter */}

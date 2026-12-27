@@ -46,6 +46,16 @@
     }
   ],
 
+  // 3D GLB model pack (426 models, ~458 MB) — free egress via Cloudflare R2.
+  // Create via: npx wrangler r2 bucket create prts-models
+  // Upload via: npm run assets:upload-r2
+  "r2_buckets": [
+    {
+      "binding": "MODELS_BUCKET",
+      "bucket_name": "prts-models"
+    }
+  ],
+
   "assets": {
     "directory": "./dist"
   },

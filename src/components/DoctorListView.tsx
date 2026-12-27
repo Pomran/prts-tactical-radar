@@ -141,8 +141,22 @@ export const DoctorListView: React.FC<DoctorListViewProps> = ({
                         className="w-12 h-12 rounded-full border-2 p-0.5 overflow-hidden bg-[#0a0f16] shadow-md"
                         style={{ borderColor: doc.assistant.color }}
                       >
-                        <img src={doc.assistant.avatar} alt="Avatar" className="w-full h-full object-cover" />
+                        <img
+                          src={doc.assistant.avatar}
+                          onError={(e) => {
+                            if (doc.assistant.fallbackAvatar) {
+                              e.currentTarget.src = doc.assistant.fallbackAvatar;
+                            }
+                          }}
+                          alt="Avatar"
+                          className="w-full h-full object-cover object-top rounded-full"
+                        />
                       </div>
+                      {doc.assistant.has3DModel && (
+                        <span className="absolute -top-1 -left-1 px-1 py-0.2 text-[7px] font-black rounded bg-[#080d16] text-[#00e5ff] border border-[#00e5ff]/60 shadow">
+                          3D
+                        </span>
+                      )}
                       <span className={`absolute -bottom-1 -right-1 px-1 py-0.1 text-[8px] font-bold rounded shadow-sm ${
                         doc.assistant.id === 'koromaru'
                           ? 'bg-emerald-400 text-slate-950 font-black ring-1 ring-sky-400'

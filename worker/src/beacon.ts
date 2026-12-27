@@ -191,6 +191,8 @@ export async function refreshBeaconOnOnline(db: D1Database, doctorId: string): P
 function sanitizeOp(o: any): any {
   return {
     opId: typeof o?.opId === 'string' ? o.opId.slice(0, 40) : undefined,
+    modelAsset: typeof o?.modelAsset === 'string' ? o.modelAsset.slice(0, 40) : undefined,
+    modelKey: typeof o?.modelKey === 'string' ? o.modelKey.slice(0, 48) : undefined,
     dataUrl: typeof o?.dataUrl === 'string' && o.dataUrl.startsWith('data:image/') ? o.dataUrl.slice(0, 150000) : undefined,
     name: str(o?.name, 40, 'Unknown'),
     cnName: str(o?.cnName, 40, '未知'),

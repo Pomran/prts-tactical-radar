@@ -5,7 +5,7 @@
  * Falls back gracefully when the backend is unavailable (local dev / no worker).
  */
 import { DoctorProfile, Operator, TacticalInteraction, ServerRegion, RadarFilter, LightPresence, WireOperator } from '../types';
-import { OPERATOR_DATABASE } from '../data/operators';
+import { hydrateOperator, resolveOperator } from '../data/consoleCatalog';
 
 // ---------------------------------------------------------------------------
 // Device ID — stable anonymous identity stored in localStorage
@@ -58,7 +58,17 @@ export function loadProfileSettings(): Partial<DoctorProfile> | null {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
     if (!raw) return null;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw) as Partial<DoctorProfile>;
+    if (parsed.assistant) {
+      parsed.assistant = hydrateOperator(parsed.assistant);
+    }
+    if (Array.isArray(parsed.supportOperators)) {
+      parsed.supportOperators = parsed.supportOperators.map((s) => ({
+        ...s,
+        operator: s.operator ? hydrateOperator(s.operator) : s.operator,
+      }));
+    }
+    return parsed;
   } catch { return null; }
 }
 
@@ -82,19 +92,53 @@ export function loadFilterSettings(): RadarFilter | null {
 // Wire helpers — map between API payloads and app types
 // ---------------------------------------------------------------------------
 function toWire(op: Operator): WireOperator {
-  const db = OPERATOR_DATABASE.find((o) => o.id === op.id);
-  if (db && db.avatar === op.avatar) {
-    // Uses the built-in SVG avatar — send only the opId
-    return { opId: db.id, name: db.name, cnName: db.cnName, color: db.color, masterySkill: db.masterySkill };
+  const db = resolveOperator({
+    id: op.id,
+    modelAsset: op.modelAsset,
+    modelKey: op.modelKey,
+    cnName: op.cnName,
+  });
+  const isCustomUpload =
+    op.avatar &&
+    op.avatar.startsWith('data:image/') &&
+    !op.avatar.startsWith('data:image/svg+xml') &&
+    (!db || db.avatar !== op.avatar);
+
+  if (db && !isCustomUpload) {
+    return {
+      opId: db.id,
+      modelAsset: db.modelAsset,
+      modelKey: db.modelKey,
+      name: db.name,
+      cnName: db.cnName,
+      color: db.color,
+      masterySkill: db.masterySkill,
+    };
   }
-  // Custom (uploaded) avatar — send the data URL
-  return { dataUrl: op.avatar, name: op.name, cnName: op.cnName, color: op.color, masterySkill: op.masterySkill };
+  return {
+    opId: op.id,
+    modelAsset: op.modelAsset,
+    modelKey: op.modelKey,
+    dataUrl: op.avatar,
+    name: op.name,
+    cnName: op.cnName,
+    color: op.color,
+    masterySkill: op.masterySkill,
+  };
 }
 
 function fromWire(w: WireOperator): Operator {
-  if (w.opId) {
-    const db = OPERATOR_DATABASE.find((o) => o.id === w.opId);
-    if (db) return db;
+  const db = resolveOperator({
+    opId: w.opId,
+    modelAsset: w.modelAsset,
+    modelKey: w.modelKey,
+    cnName: w.cnName,
+  });
+  if (db) {
+    if (w.dataUrl && w.dataUrl.startsWith('data:image/')) {
+      return { ...db, avatar: w.dataUrl };
+    }
+    return db;
   }
   // Custom or unknown operator — create a placeholder
   return {
@@ -108,6 +152,9 @@ function fromWire(w: WireOperator): Operator {
     avatar: w.dataUrl || '',
     quote: '',
     masterySkill: w.masterySkill,
+    modelAsset: w.modelAsset,
+    modelKey: w.modelKey,
+    has3DModel: false,
   };
 }
 

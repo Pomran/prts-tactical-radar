@@ -17,14 +17,17 @@ import {
   Bell,
   Check,
   Globe,
-  ExternalLink
+  ExternalLink,
+  Box
 } from 'lucide-react';
 import { DoctorProfile } from '../types';
 import { prtsAudio } from '../utils/audio';
 
+export type NavTab = 'radar' | 'list' | 'console' | 'logs';
+
 interface PRTSNavbarProps {
-  activeTab: 'radar' | 'list' | 'logs';
-  setActiveTab: (tab: 'radar' | 'list' | 'logs') => void;
+  activeTab: NavTab;
+  setActiveTab: (tab: NavTab) => void;
   myProfile: DoctorProfile;
   onOpenProfile: () => void;
   onRelocate: () => void;
@@ -36,6 +39,7 @@ interface PRTSNavbarProps {
   locationName: string;
   /** Open the friend-links modal (友情链接). */
   onOpenFriendLinks: () => void;
+  consoleModelCount?: number;
 }
 
 export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
@@ -50,6 +54,7 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
   nearbyCount,
   locationName,
   onOpenFriendLinks,
+  consoleModelCount = 426,
 }) => {
   const [isMuted, setIsMuted] = useState(prtsAudio.getIsMuted());
   const [volume, setVolume] = useState(prtsAudio.getVolume());
@@ -91,7 +96,7 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const handleTabChange = (tab: 'radar' | 'list' | 'logs') => {
+  const handleTabChange = (tab: NavTab) => {
     prtsAudio.playClick();
     setActiveTab(tab);
   };
@@ -152,27 +157,28 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
   };
 
   return (
-    <header className="w-full bg-[#0d121a]/95 border-b border-[#00e5ff]/20 px-3 py-2.5 backdrop-blur-md sticky top-0 z-50 flex flex-col md:flex-row items-center justify-between gap-2 select-none">
+    <header className="w-full bg-[#0d121a]/95 border-b border-[#00e5ff]/20 px-3 py-2 backdrop-blur-md sticky top-0 z-50 flex flex-col md:flex-row items-center justify-between gap-2 select-none">
       {/* Left: PRTS Brand & Status */}
-      <div className="flex items-center gap-3 w-full md:w-auto justify-between md:justify-start">
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex items-center justify-center w-8 h-8 bg-[#00e5ff]/10 border border-[#00e5ff]/50 rounded">
+      <div className="flex items-center gap-2.5 w-full md:w-auto justify-between md:justify-start shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative flex items-center justify-center w-7 h-7 bg-[#00e5ff]/10 border border-[#00e5ff]/50 rounded shrink-0">
             <span className="w-2 h-2 rounded-full bg-[#00e5ff] animate-ping absolute"></span>
             <span className="w-2 h-2 rounded-full bg-[#00e5ff]"></span>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-white font-black tracking-wider text-sm font-mono flex items-center gap-1.5">
+          <div className="whitespace-nowrap">
+            <div className="flex items-center gap-1.5">
+              <span className="text-white font-black tracking-wider text-sm font-mono flex items-center gap-1">
                 PRTS <span className="text-[#00e5ff]">方舟雷达</span>
               </span>
               <span className="px-1.5 py-0.2 bg-[#00e5ff]/15 text-[#00e5ff] border border-[#00e5ff]/30 text-[9px] font-mono rounded">
-                v3.5 ONLINE
+                v4.0 HOLO
               </span>
             </div>
-            <div className="text-[10px] text-slate-400 font-mono flex items-center gap-2">
-              <span>TERRA TIME: <b className="text-slate-200">{terraTime}</b></span>
+            <div className="text-[10px] text-slate-400 font-mono flex items-center gap-1.5">
+              <span className="hidden xl:inline">TERRA TIME:</span>
+              <b className="text-slate-200">{terraTime}</b>
               <span className="text-slate-600">|</span>
-              <span className="text-[#ffde00]">在线博士: {nearbyCount}</span>
+              <span className="text-[#ffde00]">在线: {nearbyCount}</span>
             </div>
           </div>
         </div>
@@ -196,8 +202,8 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
           <button
             onClick={() => setIsAudioMenuOpen((prev) => !prev)}
             className={`p-1.5 border rounded flex items-center gap-1 transition-colors ${
-              isMuted 
-                ? 'bg-slate-900 border-slate-700 text-slate-500' 
+              isMuted
+                ? 'bg-slate-900 border-slate-700 text-slate-500'
                 : 'bg-[#00e5ff]/15 border-[#00e5ff]/50 text-[#00e5ff]'
             }`}
             title="音效控制"
@@ -208,78 +214,93 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
             onClick={onOpenProfile}
             className="p-1 bg-[#00e5ff]/20 border border-[#00e5ff] rounded flex items-center"
           >
-            <img src={myProfile.assistant.avatar} alt="Avatar" className="w-5 h-5 rounded-full" />
+            <img src={myProfile.assistant.avatar} alt="Avatar" className="w-5 h-5 rounded-full object-cover object-top" />
           </button>
         </div>
       </div>
 
       {/* Middle: Navigation Tabs */}
-      <nav className="flex items-center gap-1 overflow-x-auto w-full md:w-auto py-1 md:py-0 border-t md:border-t-0 border-slate-800/60 justify-start md:justify-center">
+      <nav className="flex items-center gap-1 overflow-x-auto w-full md:w-auto min-w-0 py-1 md:py-0 border-t md:border-t-0 border-slate-800/60 justify-start">
         <button
           onClick={() => handleTabChange('radar')}
-          className={`px-3 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap ${
+          className={`px-2.5 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
             activeTab === 'radar'
               ? 'bg-[#00e5ff]/20 text-[#00e5ff] border border-[#00e5ff] shadow-[0_0_10px_rgba(0,229,255,0.25)] font-bold'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
           }`}
         >
-          <Radar size={14} className={activeTab === 'radar' ? 'animate-spin' : ''} />
-          雷达扫描
+          <Radar size={13} className={activeTab === 'radar' ? 'animate-spin' : ''} />
+          <span>雷达扫描</span>
         </button>
 
         <button
           onClick={() => handleTabChange('list')}
-          className={`px-3 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap ${
+          className={`px-2.5 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
             activeTab === 'list'
               ? 'bg-[#00e5ff]/20 text-[#00e5ff] border border-[#00e5ff] font-bold'
               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/50'
           }`}
         >
-          <Users size={14} />
-          附近博士名录 ({nearbyCount})
+          <Users size={13} />
+          <span className="hidden 2xl:inline">附近博士名录</span>
+          <span className="2xl:hidden">博士名录</span>
+          <span>({nearbyCount})</span>
+        </button>
+
+        <button
+          onClick={() => handleTabChange('console')}
+          className={`px-2.5 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
+            activeTab === 'console'
+              ? 'bg-[#ffde00]/20 text-[#ffde00] border border-[#ffde00] shadow-[0_0_12px_rgba(255,222,0,0.28)] font-bold'
+              : 'text-amber-300/90 hover:text-[#ffde00] hover:bg-amber-500/10 border border-amber-500/25'
+          }`}
+          title="3D 全息干员模型控制台 (426 个模型 / 档案 / 名录 / 全景)"
+        >
+          <Box size={13} />
+          <span>全息干员库 ({consoleModelCount})</span>
         </button>
 
         <button
           onClick={() => handleTabChange('logs')}
-          className={`px-3 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap ${
+          className={`px-2.5 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
             activeTab === 'logs'
               ? 'bg-[#a855f7]/20 text-[#c084fc] border border-[#a855f7] font-bold'
               : 'text-slate-400 hover:text-purple-300 hover:bg-slate-800/50'
           }`}
         >
-          <Radio size={14} />
-          战术密话与日志
+          <Radio size={13} />
+          <span className="hidden 2xl:inline">战术密话与日志</span>
+          <span className="2xl:hidden">密话日志</span>
         </button>
 
-        <span className="w-px h-5 bg-slate-700/70 mx-1 shrink-0 hidden sm:block" />
+        <span className="w-px h-4 bg-slate-700/70 mx-0.5 shrink-0 hidden xl:block" />
 
         <button
           onClick={() => {
             prtsAudio.playClick();
             onOpenFriendLinks();
           }}
-          className="px-3 py-1.5 rounded text-xs font-mono flex items-center gap-1.5 transition-all whitespace-nowrap text-cyan-300 border border-cyan-700/50 bg-cyan-950/40 hover:bg-cyan-900/60 hover:border-cyan-500 hover:shadow-[0_0_10px_rgba(6,182,212,0.25)]"
+          className="px-2 py-1.5 rounded text-xs font-mono flex items-center gap-1 transition-all whitespace-nowrap shrink-0 text-cyan-300 border border-cyan-700/50 bg-cyan-950/40 hover:bg-cyan-900/60 hover:border-cyan-500"
           title="明日方舟生态友情链接 (数据/百科/工具/资讯)"
         >
-          <Globe size={14} />
-          友情链接
-          <ExternalLink size={11} className="opacity-70" />
+          <Globe size={13} />
+          <span className="hidden xl:inline">友链</span>
         </button>
       </nav>
 
       {/* Right: Quick Controls (Location, Camouflage, Sound, Profile) */}
-      <div className="hidden md:flex items-center gap-2 relative">
+      <div className="hidden md:flex items-center gap-1.5 relative shrink-0 whitespace-nowrap">
         {/* Location / Relocate */}
         <button
           onClick={() => {
             prtsAudio.playClick();
             onRelocate();
           }}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 bg-[#141b24] hover:bg-[#1a2330] border border-slate-700 text-slate-300 rounded text-xs font-mono transition-colors"
-          title="重新定位当前位置 (GPS / IP)"
+          className="hidden xl:flex items-center gap-1 px-2 py-1.5 bg-[#141b24] hover:bg-[#1a2330] border border-slate-700 text-slate-300 rounded text-xs font-mono transition-colors"
+          title={`重新定位当前位置 (${locationName})`}
         >
-          <MapPin size={13} className="text-[#00e5ff]" />
-          <span className="max-w-[110px] truncate text-slate-200">{locationName}</span>
+          <MapPin size={13} className="text-[#00e5ff] shrink-0" />
+          <span className="max-w-[96px] truncate text-slate-200">{locationName}</span>
         </button>
 
         {/* Tactical Camouflage Mode Switch */}
@@ -288,22 +309,24 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
             onToggleCamouflage();
             prtsAudio.playClick();
           }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-mono border transition-all ${
+          className={`flex items-center gap-1 px-2 py-1.5 rounded text-xs font-mono border transition-all ${
             myProfile.isCamouflaged
-              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/60 hover:bg-emerald-900/60 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
-              : 'bg-amber-950/60 text-amber-300 border-amber-500/60 hover:bg-amber-900/60 shadow-[0_0_8px_rgba(245,158,11,0.2)]'
+              ? 'bg-emerald-950/60 text-emerald-300 border-emerald-500/60 hover:bg-emerald-900/60'
+              : 'bg-amber-950/60 text-amber-300 border-amber-500/60 hover:bg-amber-900/60'
           }`}
           title={myProfile.isCamouflaged ? `战术迷彩已开启 (±${myProfile.offsetRadiusMeters || 300}m 随机扰动保护)` : '战术迷彩未开启：正在广播精确真实坐标，点击开启安全防御'}
         >
           {myProfile.isCamouflaged ? (
             <>
-              <ShieldCheck size={13} className="text-emerald-400" />
-              <span>战术迷彩: ON (±{myProfile.offsetRadiusMeters || 300}m)</span>
+              <ShieldCheck size={13} className="text-emerald-400 shrink-0" />
+              <span className="hidden 2xl:inline">战术迷彩: ON (±{myProfile.offsetRadiusMeters || 300}m)</span>
+              <span className="2xl:hidden">迷彩</span>
             </>
           ) : (
             <>
-              <ShieldAlert size={13} className="text-amber-400" />
-              <span>战术迷彩: OFF</span>
+              <ShieldAlert size={13} className="text-amber-400 shrink-0" />
+              <span className="hidden 2xl:inline">战术迷彩: OFF</span>
+              <span className="2xl:hidden">未迷彩</span>
             </>
           )}
         </button>
@@ -314,15 +337,16 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
             prtsAudio.playClick();
             onToggleBeacon();
           }}
-          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-mono border transition-all ${
+          className={`flex items-center gap-1 px-2 py-1.5 rounded text-xs font-mono border transition-all ${
             beaconActive
-              ? 'bg-[#ffde00]/20 text-[#ffde00] border-[#ffde00]/60 hover:bg-[#ffde00]/30 shadow-[0_0_8px_rgba(250,204,21,0.2)]'
+              ? 'bg-[#ffde00]/20 text-[#ffde00] border-[#ffde00]/60 hover:bg-[#ffde00]/30'
               : 'bg-[#141b24] text-slate-400 border-slate-700 hover:text-slate-200 hover:bg-[#1a2330]'
           }`}
           title={beaconActive ? '点击撤收常驻信标 (离线后他人将无法再看到你)' : '部署常驻信标:离线后他人仍可在雷达上看到你并发起加好友/互动'}
         >
-          <Radio size={13} className={beaconActive ? 'animate-pulse' : ''} />
-          <span>{beaconActive ? '信标: 已部署' : '常驻信标: OFF'}</span>
+          <Radio size={13} className={beaconActive ? 'animate-pulse shrink-0' : 'shrink-0'} />
+          <span className="hidden 2xl:inline">{beaconActive ? '信标: 已部署' : '常驻信标: OFF'}</span>
+          <span className="2xl:hidden">{beaconActive ? '信标 ON' : '信标'}</span>
         </button>
 
         {/* Tactical Global Audio Master Button */}
@@ -330,9 +354,9 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
           <div className="flex items-center rounded bg-[#141b24] border border-slate-700 hover:border-[#00e5ff]/60 transition-all">
             <button
               onClick={toggleSound}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono transition-colors ${
-                isMuted 
-                  ? 'text-slate-400 hover:text-slate-200' 
+              className={`flex items-center gap-1 px-2 py-1.5 text-xs font-mono transition-colors ${
+                isMuted
+                  ? 'text-slate-400 hover:text-slate-200'
                   : 'text-[#00e5ff] font-bold'
               }`}
               title={isMuted ? '点击开启 PRTS 战术音效' : '点击静音'}
@@ -340,12 +364,12 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
               {isMuted ? (
                 <VolumeX size={14} className="text-rose-400" />
               ) : volume < 0.4 ? (
-                <Volume1 size={14} className="text-[#00e5ff] animate-pulse" />
+                <Volume1 size={14} className="text-[#00e5ff]" />
               ) : (
-                <Volume2 size={14} className="text-[#00e5ff] animate-pulse" />
+                <Volume2 size={14} className="text-[#00e5ff]" />
               )}
-              <span className="text-[11px] hidden lg:inline">
-                {isMuted ? '音效: OFF' : `音效: ${Math.round(volume * 100)}%`}
+              <span className="text-[11px] hidden 2xl:inline">
+                {isMuted ? 'OFF' : `${Math.round(volume * 100)}%`}
               </span>
             </button>
 
@@ -495,8 +519,8 @@ export const PRTSNavbar: React.FC<PRTSNavbarProps> = ({
           }}
           className="flex items-center gap-2 pl-2 pr-3 py-1 bg-gradient-to-r from-[#121c29] to-[#1a293b] border border-[#00e5ff]/40 rounded hover:border-[#00e5ff] transition-all group"
         >
-          <div className="relative w-6 h-6 rounded-full overflow-hidden border border-[#00e5ff]/60">
-            <img src={myProfile.assistant.avatar} alt="My Assistant" className="w-full h-full object-cover" />
+          <div className="relative w-6 h-6 rounded-full overflow-hidden border border-[#00e5ff]/60 bg-[#080d16]">
+            <img src={myProfile.assistant.avatar} alt="My Assistant" className="w-full h-full object-cover object-top" />
           </div>
           <div className="text-left font-mono">
             <div className="text-[11px] text-white font-bold leading-none flex items-center gap-1">

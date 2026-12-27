@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { PRTSNavbar } from './components/PRTSNavbar';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { PRTSNavbar, type NavTab } from './components/PRTSNavbar';
 import { RadarView } from './components/RadarView';
 import { DoctorListView } from './components/DoctorListView';
 import { CommsLogModal } from './components/CommsLogModal';
@@ -7,13 +7,15 @@ import { DoctorDetailModal } from './components/DoctorDetailModal';
 import { MyProfileModal } from './components/MyProfileModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { FriendLinksModal } from './components/FriendLinksModal';
-import { DoctorProfile, RadarFilter, TacticalInteraction, LightPresence } from './types';
-import { OPERATOR_DATABASE } from './data/operators';
+import { DoctorProfile, Operator, RadarFilter, TacticalInteraction } from './types';
+import { CONSOLE_SUMMARY, FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
 import { TACTICAL_HOTSPOTS, applyJitter, wgs84ToGcj02, calculateDistance } from './utils/geoutils';
 import { getRadarCellSignature } from '@/shared/radarSpatial';
 import { prtsAudio } from './utils/audio';
 import { radarApi, getDeviceId, loadProfileSettings, saveProfileSettings, loadFilterSettings, saveFilterSettings, toLightPresence, toDoctorProfile } from './utils/api';
 import { PresenceSocket } from './utils/ws';
+
+const OperatorConsoleView = lazy(() => import('./components/OperatorConsoleView'));
 
 // 全域扫描哨兵半径：默认探测半径即为「全域」，向后端传一个超大的哨兵值以返回广域所有在线博士。
 export const GLOBAL_SCAN_SENTINEL = 10000;
@@ -193,7 +195,9 @@ export default function App() {
   // -----------------------------------------------------------------------
   // Navigation
   // -----------------------------------------------------------------------
-  const [activeTab, setActiveTab] = useState<'radar' | 'list' | 'logs'>('radar');
+  const [activeTab, setActiveTab] = useState<NavTab>('radar');
+  const [consoleTargetAsset, setConsoleTargetAsset] = useState<string | null>(null);
+  const [drillMode, setDrillMode] = useState(false);
 
   // -----------------------------------------------------------------------
   // Modals
@@ -212,7 +216,7 @@ export default function App() {
   // Player Profile — ID persisted via getDeviceId()
   // -----------------------------------------------------------------------
   const [myProfile, setMyProfile] = useState<DoctorProfile>(() => {
-    const defaultOp = OPERATOR_DATABASE[0]; // Amiya
+    const defaultOp = FUSED_OPERATORS[0]; // Amiya (with 3D model + WebP portrait)
     const initialLat = TACTICAL_HOTSPOTS[0].lat;
     const initialLng = TACTICAL_HOTSPOTS[0].lng;
 
@@ -227,8 +231,8 @@ export default function App() {
       sanity: { current: 128, max: 135 },
       motto: '"理智已就绪，随时接受突袭演练与线索传递！"',
       supportOperators: [
-        { operator: OPERATOR_DATABASE[3], level: 90, elite: 2, skillLevel: '专精 3' },
-        { operator: OPERATOR_DATABASE[2], level: 90, elite: 2, skillLevel: '专精 3' },
+        { operator: FUSED_OPERATORS[3], level: 90, elite: 2, skillLevel: '专精 3' },
+        { operator: FUSED_OPERATORS[2], level: 90, elite: 2, skillLevel: '专精 3' },
       ],
       wantedClues: [4, 5],
       extraClues: [7, 2],
@@ -938,9 +942,42 @@ export default function App() {
   };
 
   // -----------------------------------------------------------------------
+  // 3D Console <-> Radar Sync Helpers
+  // -----------------------------------------------------------------------
+  const handleSelectAssistantFromConsole = useCallback(
+    (op: Operator) => {
+      setMyProfile((prev) => {
+        const next = { ...prev, assistant: op };
+        profileRef.current = next;
+        return next;
+      });
+      setTimeout(() => pushPresence(), 50);
+    },
+    [pushPresence],
+  );
+
+  const handleInspectInConsole = useCallback((asset?: string) => {
+    if (asset) setConsoleTargetAsset(asset);
+    setActiveTab('console');
+  }, []);
+
+  // Optional local tactical drill targets (演习模拟信号) for offline / solo preview
+  const drillDoctors = useMemo(() => {
+    if (!drillMode) return [];
+    const baseLat = Number.isFinite(myProfile.lat) ? myProfile.lat : TACTICAL_HOTSPOTS[0].lat;
+    const baseLng = Number.isFinite(myProfile.lng) ? myProfile.lng : TACTICAL_HOTSPOTS[0].lng;
+    return createTacticalDrillDoctors(baseLat, baseLng);
+  }, [drillMode, myProfile.lat, myProfile.lng]);
+
+  // -----------------------------------------------------------------------
   // Filtering
   // -----------------------------------------------------------------------
-  const filteredDoctors = nearbyDoctors.filter((doc) => {
+  const allDoctors = useMemo(
+    () => (drillMode ? [...nearbyDoctors, ...drillDoctors] : nearbyDoctors),
+    [nearbyDoctors, drillDoctors, drillMode],
+  );
+
+  const filteredDoctors = allDoctors.filter((doc) => {
     if (filter.server !== 'ALL' && doc.server !== filter.server) return false;
     if (filter.onlyOnline && !doc.isOnline) return false;
     if (filter.hasSupport && doc.supportOperators.length === 0) return false;
@@ -959,8 +996,12 @@ export default function App() {
             <span className="w-4 h-4 rounded-full bg-[#ffde00] absolute"></span>
           </div>
         </div>
-        <h1 className="text-xl md:text-2xl font-bold tracking-widest text-white mb-2 text-center">PRTS TACTICAL RADAR TERMINAL</h1>
-        <p className="text-xs text-slate-400 mb-6 tracking-widest">RHODES ISLAND // 神经拟态信标雷达系统 v3.5</p>
+        <h1 className="text-xl md:text-2xl font-bold tracking-widest text-white mb-2 text-center">
+          PRTS TACTICAL RADAR × HOLOGRAPH CONSOLE
+        </h1>
+        <p className="text-xs text-slate-400 mb-6 tracking-widest">
+          RHODES ISLAND // 神经拟态信标雷达 × 3D 全息干员档案终端 v4.0
+        </p>
         <div className="w-64 max-w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-[#00e5ff]/30 mb-3">
           <div className="h-full bg-gradient-to-r from-[#00e5ff] to-[#ffde00] transition-all duration-300" style={{ width: `${bootProgress}%` }}></div>
         </div>
@@ -989,6 +1030,7 @@ export default function App() {
         nearbyCount={filteredDoctors.length}
         locationName={locationName}
         onOpenFriendLinks={() => setIsFriendLinksModalOpen(true)}
+        consoleModelCount={CONSOLE_SUMMARY.models}
       />
 
       <main className="flex-1 w-full relative overflow-hidden flex flex-col">
@@ -1010,6 +1052,8 @@ export default function App() {
             onSetOffsetRadius={handleSetOffsetRadius}
             onSetBeaconBroadcastRadius={handleSetBeaconBroadcastRadius}
             onSetBroadcastVisibility={handleSetBroadcastVisibility}
+            drillMode={drillMode}
+            onToggleDrillMode={() => setDrillMode((v) => !v)}
           />
         )}
         {activeTab === 'list' && (
@@ -1019,6 +1063,22 @@ export default function App() {
             onSendSanity={handleSendSanity}
             onSendInvite={(doc) => handleSendInvite(doc)}
           />
+        )}
+        {activeTab === 'console' && (
+          <Suspense
+            fallback={
+              <div className="flex-1 flex flex-col items-center justify-center bg-[#070a0f] text-[#00e5ff] text-xs gap-2 font-mono">
+                <span className="w-6 h-6 rounded-full border-2 border-[#00e5ff] border-t-transparent animate-spin" />
+                <span>正在加载 PRTS 3D 全息干员控制台 (426 尊模型)...</span>
+              </div>
+            }
+          >
+            <OperatorConsoleView
+              currentAssistant={myProfile.assistant}
+              initialAsset={consoleTargetAsset}
+              onSelectAsAssistant={handleSelectAssistantFromConsole}
+            />
+          </Suspense>
         )}
         {activeTab === 'logs' && <CommsLogModal logs={commsLogs} onClearLogs={() => setCommsLogs([])} />}
       </main>
@@ -1031,17 +1091,24 @@ export default function App() {
           onSendInvite={(doc, drill) => handleSendInvite(doc, drill)}
           onSendClue={(doc, clue) => handleSendClue(doc, clue)}
           onSendMessage={(doc, msg) => handleSendMessage(doc, msg)}
+          onInspectInConsole={handleInspectInConsole}
         />
       )}
 
       {isProfileModalOpen && (
         <MyProfileModal
           profile={myProfile}
-          onSave={(updated) => { setMyProfile(updated); setIsProfileModalOpen(false); }}
+          onSave={(updated) => {
+            setMyProfile(updated);
+            profileRef.current = updated;
+            setIsProfileModalOpen(false);
+            setTimeout(() => pushPresence(), 50);
+          }}
           onClose={() => setIsProfileModalOpen(false)}
           hasBeacon={beaconActive}
           onPlaceBeacon={handlePlaceBeacon}
           onRemoveBeacon={handleRemoveBeacon}
+          onOpenConsole={handleInspectInConsole}
         />
       )}
 
@@ -1050,8 +1117,16 @@ export default function App() {
         <FriendLinksModal isOpen={isFriendLinksModalOpen} onClose={() => setIsFriendLinksModalOpen(false)} />
       )}
 
-      <footer className="w-full border-t border-slate-800/80 bg-[#0a0e13]/95 px-3 py-1.5 flex items-center justify-center gap-4 text-[10px] text-slate-500 font-mono">
-        <span>PRTS 战术雷达 · 非商业同人项目</span>
+      <footer className="w-full border-t border-slate-800/80 bg-[#0a0e13]/95 px-3 py-1.5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-slate-500 font-mono">
+        <span>PRTS 方舟雷达 × 全息干员库 · 非商业同人项目</span>
+        <a
+          href="https://github.com/Douglath/arknights-character-console"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-slate-400 hover:text-[#ffde00] underline underline-offset-2 transition-colors"
+        >
+          3D模型: Douglath (CC BY-NC 4.0)
+        </a>
         <button
           onClick={() => setIsFriendLinksModalOpen(true)}
           className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2 transition-colors"
