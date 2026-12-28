@@ -22,12 +22,12 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: Inject build env (AMap + optional R2 public CDN)
+      - name: Inject build env (AMap + R2 public CDN)
         run: |
           cat > .env.local <<'EOF'
           VITE_AMAP_KEY="${{ secrets.VITE_AMAP_KEY }}"
           VITE_AMAP_SECURITY_JS_CODE="${{ secrets.VITE_AMAP_SECURITY_JS_CODE }}"
-          VITE_MODEL_BASE_URL="${{ vars.VITE_MODEL_BASE_URL }}"
+          VITE_MODEL_BASE_URL="${{ vars.VITE_MODEL_BASE_URL || 'https://pub-08f8b1fa02d14071bee9552773d8d57d.r2.dev' }}"
           VITE_PORTRAIT_BASE_URL="${{ vars.VITE_PORTRAIT_BASE_URL }}"
           EOF
       - run: npm run lint
@@ -42,7 +42,7 @@ jobs:
           CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
           CF_D1_DATABASE_NAME: ${{ vars.CF_D1_DATABASE_NAME }}
           CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
-          CF_R2_BUCKET_NAME: ${{ vars.CF_R2_BUCKET_NAME }}
+          CF_R2_BUCKET_NAME: ${{ vars.CF_R2_BUCKET_NAME || 'prts-models' }}
           GAODE_KEY: ${{ secrets.GAODE_KEY }}
           MAX_ONLINE_DOCTORS: ${{ vars.MAX_ONLINE_DOCTORS }}
           MAX_QUEUE_SLOTS: ${{ vars.MAX_QUEUE_SLOTS }}
