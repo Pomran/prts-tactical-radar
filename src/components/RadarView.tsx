@@ -790,11 +790,13 @@ export const RadarView: React.FC<RadarViewProps> = ({
           <div />
         )}
 
-        {/* Floating Locate Me Button */}
+        {/* Floating Locate Me Button (elevated above bottom Skill Dock on narrow mobile screens) */}
         <button
           type="button"
           onClick={handleLocateSelf}
-          className="pointer-events-auto shrink-0 w-10 h-10 rounded-full bg-[#0c1422]/95 hover:bg-[#132036] border border-[#00e5ff]/60 text-[#00e5ff] shadow-[0_0_18px_rgba(0,229,255,0.28)] backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform"
+          className={`pointer-events-auto shrink-0 w-10 h-10 rounded-full bg-[#0c1422]/95 hover:bg-[#132036] border border-[#00e5ff]/60 text-[#00e5ff] shadow-[0_0_18px_rgba(0,229,255,0.28)] backdrop-blur-md flex items-center justify-center active:scale-95 transition-transform ${
+            enable3DMap ? 'mb-14 sm:mb-0' : ''
+          }`}
           title="回到我的坐标"
         >
           <LocateFixed size={18} />
