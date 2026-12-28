@@ -22,6 +22,7 @@ import type { StageDisplayMode, StageMotionMode } from '../types';
 export interface MapUnitDescriptor {
   id: string;
   glb: string;
+  fallbackPortraitUrl?: string;
   accentColor: string;
   isSelf: boolean;
   isSquadMate?: boolean;
@@ -53,6 +54,7 @@ interface ActiveUnit {
   dropBeam: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
   dropStart: number;
   actor: ActorInstance | null;
+  fallbackSprite: THREE.Sprite | null;
   currentYaw: number;
   targetYaw: number;
   currentMotion: StageMotionMode;
@@ -510,6 +512,7 @@ export class TacticalMapScene {
           dropBeam,
           dropStart: nowSec,
           actor: null,
+          fallbackSprite: null,
           currentYaw: desc.headingYaw,
           targetYaw: desc.headingYaw,
           currentMotion: desc.motion,
@@ -540,11 +543,18 @@ export class TacticalMapScene {
         const dropX = desc.screenX;
         const dropY = desc.screenY;
         const dropColor = desc.accentColor;
+        const portraitUrl = desc.fallbackPortraitUrl;
 
         instantiate(desc.glb)
           .then((inst) => {
             if (this.disposed || token !== targetUnit.loadToken || !this.units.has(targetUnit.id)) {
               return;
+            }
+            if (targetUnit.fallbackSprite) {
+              targetUnit.tilt.remove(targetUnit.fallbackSprite);
+              targetUnit.fallbackSprite.material.map?.dispose();
+              targetUnit.fallbackSprite.material.dispose();
+              targetUnit.fallbackSprite = null;
             }
             if (targetUnit.actor) {
               targetUnit.actor.mixer.stopAllAction();
@@ -565,7 +575,33 @@ export class TacticalMapScene {
             }
           })
           .catch(() => {
-            /* graceful fallback */
+            if (
+              !portraitUrl ||
+              this.disposed ||
+              token !== targetUnit.loadToken ||
+              !this.units.has(targetUnit.id)
+            ) {
+              return;
+            }
+            const loader = new THREE.TextureLoader();
+            loader.load(portraitUrl, (tex) => {
+              if (this.disposed || token !== targetUnit.loadToken || !this.units.has(targetUnit.id)) {
+                tex.dispose();
+                return;
+              }
+              tex.colorSpace = THREE.SRGBColorSpace;
+              if (targetUnit.fallbackSprite) {
+                targetUnit.tilt.remove(targetUnit.fallbackSprite);
+                targetUnit.fallbackSprite.material.map?.dispose();
+                targetUnit.fallbackSprite.material.dispose();
+              }
+              const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+              const sprite = new THREE.Sprite(mat);
+              sprite.scale.set(4.8, 4.8, 1);
+              sprite.position.set(0, 2.55, 0.2);
+              targetUnit.tilt.add(sprite);
+              targetUnit.fallbackSprite = sprite;
+            });
           });
       }
 

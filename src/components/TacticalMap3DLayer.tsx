@@ -12,7 +12,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { DoctorProfile, StageMotionMode } from '../types';
-import { getConsoleRecordForOperator } from '../data/consoleCatalog';
+import { getConsoleRecordForOperator, getPortraitUrl } from '../data/consoleCatalog';
 import { TacticalMapScene, type MapUnitDescriptor } from '../three/tacticalMapScene';
 import { calculateDistance } from '../utils/geoutils';
 import { prtsAudio } from '../utils/audio';
@@ -297,6 +297,7 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         descriptors.push({
           id: selfProfile.id,
           glb: selfRec.glb,
+          fallbackPortraitUrl: getPortraitUrl(selfRec.asset),
           accentColor: '#ffde00',
           isSelf: true,
           screenX: selfPt.x,
@@ -346,6 +347,7 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         descriptors.push({
           id: doc.id,
           glb: rec.glb,
+          fallbackPortraitUrl: getPortraitUrl(rec.asset),
           accentColor: doc.assistant.color || '#00e5ff',
           isSelf: false,
           screenX: pt.x,
