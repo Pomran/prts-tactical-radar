@@ -47,6 +47,8 @@
   ],
 
   // 3D GLB model pack (426 models, ~458 MB) — free egress via Cloudflare R2.
+  // Tip for $0 Free Plan: bind a Public Custom Domain / r2.dev to this bucket
+  // and set VITE_MODEL_BASE_URL in `.env` so GLB requests bypass the Worker completely!
   // Create via: npx wrangler r2 bucket create prts-models
   // Upload via: npm run assets:upload-r2
   "r2_buckets": [
@@ -55,6 +57,12 @@
       "bucket_name": "prts-models"
     }
   ],
+
+  // Free-tier admission control & fair FIFO waiting room limits
+  "vars": {
+    "MAX_ONLINE_DOCTORS": "800",
+    "MAX_QUEUE_SLOTS": "400"
+  },
 
   "assets": {
     "directory": "./dist"

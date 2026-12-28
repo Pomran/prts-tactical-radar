@@ -2,12 +2,13 @@ import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRe
 import { PRTSNavbar, PRTSMobileBottomNav, type NavTab } from './components/PRTSNavbar';
 import { RadarView } from './components/RadarView';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { QueueStatusBanner } from './components/QueueStatusBanner';
 import { CommsLogModal } from './components/CommsLogModal';
 import { DoctorDetailModal } from './components/DoctorDetailModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { FriendLinksModal } from './components/FriendLinksModal';
 import type { ProfileConsolePanel } from './components/OperatorConsoleView';
-import { DoctorProfile, Operator, RadarFilter, TacticalInteraction } from './types';
+import { DoctorProfile, Operator, QueueState, RadarFilter, TacticalInteraction } from './types';
 import { FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
 import { TACTICAL_HOTSPOTS, applyJitter, wgs84ToGcj02, calculateDistance } from './utils/geoutils';
 import { getRadarCellSignature } from '@/shared/radarSpatial';
@@ -297,6 +298,10 @@ export default function App() {
   // -----------------------------------------------------------------------
   const [commsLogs, setCommsLogs] = useState<TacticalInteraction[]>([]);
 
+  const [queueState, setQueueState] = useState<QueueState | null>(null);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [serverStats, setServerStats] = useState<{ online: number; capacity: number } | null>(null);
+
   // -----------------------------------------------------------------------
   // Refs for latest values (avoid stale closures in intervals)
   // -----------------------------------------------------------------------
@@ -306,13 +311,14 @@ export default function App() {
   filterRef.current = filter;
   // Cache the last successful scan's spatial cell signature for client-side dedup.
   const lastScanSigRef = useRef<string>('');
-  // P3: last time the user sent an interaction — drives a temporary faster inbox poll.
+  // P3: last time the user sent an interaction — drives a temporary faster fallback inbox poll.
   const lastInteractAtRef = useRef<number>(0);
   // Presence WS (Level 1 realtime) + the live visible-user map it maintains.
   const presenceSocketRef = useRef<PresenceSocket | null>(null);
   const visibleUsersRef = useRef<Map<string, DoctorProfile>>(new Map());
   const lastWsPresenceAtRef = useRef<number>(0);
-  // Persistent beacons (Level 3) — offline discoverable doctors, fetched via HTTP scan.
+  const lastWsPosRef = useRef<{ lat: number; lng: number } | null>(null);
+  // Persistent beacons (Level 3) — offline discoverable doctors.
   const beaconsRef = useRef<Map<string, DoctorProfile>>(new Map());
 
   // -----------------------------------------------------------------------
@@ -478,11 +484,14 @@ export default function App() {
 
   // -----------------------------------------------------------------------
   // Re-run the local radar list when filters or my location change (WS mode
-  // recomputes purely client-side; HTTP mode already fetched filtered results).
+  // recomputes purely client-side — zero extra HTTP Worker requests!).
   // -----------------------------------------------------------------------
   useEffect(() => {
     const sock = presenceSocketRef.current;
-    if (sock && sock.isConnected()) recomputeNearbyFromPresence();
+    if (sock && sock.isConnected()) {
+      recomputeNearbyFromPresence();
+      return;
+    }
     const p = profileRef.current;
     if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) refreshBeacons(p.lat, p.lng);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -490,7 +499,8 @@ export default function App() {
 
   // -----------------------------------------------------------------------
   // Presence WS lifecycle: connect, apply deltas into the visible map,
-  // recompute the radar, and deliver inbox items pushed over the socket.
+  // receive cached offline beacons, handle FIFO queue & rate-limit events,
+  // and deliver inbox items pushed over the socket.
   // -----------------------------------------------------------------------
   useEffect(() => {
     const sock = new PresenceSocket();
@@ -501,6 +511,18 @@ export default function App() {
         const map = new Map<string, DoctorProfile>();
         for (const u of msg.users) map.set(u.id, toDoctorProfile(u));
         visibleUsersRef.current = map;
+        setQueueState(null);
+        if (typeof msg.online === 'number' && typeof msg.capacity === 'number') {
+          setServerStats({ online: msg.online, capacity: msg.capacity });
+        }
+        recomputeNearbyFromPresence();
+      } else if (msg.type === 'beacons:init') {
+        const beacons = new Map<string, DoctorProfile>();
+        for (const raw of msg.beacons) {
+          const doc = toDoctorProfile(raw);
+          beacons.set(doc.id, { ...doc, isOnline: false, isBeacon: true });
+        }
+        beaconsRef.current = beacons;
         recomputeNearbyFromPresence();
       } else if (msg.type === 'presence:join') {
         visibleUsersRef.current.set(msg.user.id, toDoctorProfile(msg.user));
@@ -513,16 +535,43 @@ export default function App() {
         recomputeNearbyFromPresence();
       } else if (msg.type === 'inbox:deliver') {
         handleInboxItems(msg.items);
+      } else if (msg.type === 'queue:status') {
+        setServerStats({ online: msg.online, capacity: msg.capacity });
+        setQueueState({
+          mode: 'queued',
+          position: msg.position,
+          totalQueued: msg.totalQueued,
+          online: msg.online,
+          capacity: msg.capacity,
+          estimatedWaitSec: msg.estimatedWaitSec,
+        });
+      } else if (msg.type === 'queue:promoted') {
+        setQueueState(null);
+        setServerStats({ online: msg.online, capacity: msg.capacity });
+        prtsAudio.playTargetDetected();
+        notify('✨ 排队通过，已正式接入 PRTS 实时雷达', 'emerald');
+      } else if (msg.type === 'queue:full') {
+        setServerStats({ online: msg.online, capacity: msg.capacity });
+        setQueueState({
+          mode: 'full',
+          online: msg.online,
+          capacity: msg.capacity,
+          retryAfterSec: msg.retryAfterSec,
+        });
+      } else if (msg.type === 'rate:limited') {
+        notify(`⏳ ${msg.reason || '操作过于频繁'}（请 ${msg.retryAfterSec} 秒后再试）`, 'rose');
       }
     });
 
     const unsubStatus = sock.onStatus((connected) => {
+      setWsConnected(connected);
       if (connected) {
+        const p = profileRef.current;
         pushPresence();
         lastWsPresenceAtRef.current = Date.now();
-        // Pull the persistent beacon set once on connect (live users stream via WS).
-        const p = profileRef.current;
-        if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) refreshBeacons(p.lat, p.lng);
+        if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) {
+          lastWsPosRef.current = { lat: p.lat, lng: p.lng };
+        }
       }
     });
 
@@ -534,26 +583,28 @@ export default function App() {
       sock.stop();
       presenceSocketRef.current = null;
     };
-  }, [pushPresence, recomputeNearbyFromPresence, handleInboxItems, refreshBeacons]);
+  }, [pushPresence, recomputeNearbyFromPresence, handleInboxItems, notify]);
 
   // -----------------------------------------------------------------------
-  // Manual refresh: report presence (ping) + rescan nearby doctors.
-  // Only happens when the user clicks the sonar refresh button. Force bypasses
-  // the P1 dedup so the user always gets a fresh scan.
+  // Manual refresh: report presence + rescan nearby doctors.
   // -----------------------------------------------------------------------
   const handleManualRefresh = useCallback(() => {
     const p = profileRef.current;
     pushPresence(p.lat, p.lng);
-    return refreshNearby(p.lat, p.lng, true);
+    // In WS mode, presence:set already refreshes visible peers; only force HTTP scan when WS is offline.
+    if (!presenceSocketRef.current?.isConnected()) {
+      return refreshNearby(p.lat, p.lng, true);
+    }
+    return Promise.resolve();
   }, [pushPresence, refreshNearby]);
 
   // -----------------------------------------------------------------------
-  // P1: rescan (forced) when the app returns to the foreground, so data is
-  // fresh after the tab was backgrounded without letting GPS jitter spam scans.
+  // P1: rescan when returning to foreground ONLY if WebSocket is disconnected.
   // -----------------------------------------------------------------------
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState !== 'visible') return;
+      if (presenceSocketRef.current?.isConnected()) return;
       const p = profileRef.current;
       if (Number.isFinite(p.lat) && Number.isFinite(p.lng)) refreshNearby(p.lat, p.lng, true);
     };
@@ -562,29 +613,26 @@ export default function App() {
   }, [refreshNearby]);
 
   // -----------------------------------------------------------------------
-  // Heartbeat: register presence on mount. Over WS this is the socket's first
-  // presence:set; HTTP ping is the fallback. Presence updates happen over WS
-  // as the user moves; there is deliberately no periodic ping timer.
+  // Heartbeat: register presence on mount (WS handles live stream; HTTP fallback only).
   // -----------------------------------------------------------------------
   useEffect(() => {
-    pushPresence();
-    // Restore beacon status on load (so the navbar toggle reflects reality).
+    // Restore beacon status once on load.
     radarApi.hasBeacon(profileRef.current.id).then((h) => setBeaconActive(h)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // -----------------------------------------------------------------------
-  // Inbox poll (P3 adaptive): fetch incoming interactions.
+  // Inbox HTTP fallback poll (Free-Tier Optimization):
+  //  - WS connected → ZERO HTTP polling (inbox pushes live via WS `inbox:deliver`!)
+  //  - WS disconnected + visible → fallback poll every 45s (20s right after interact)
   //  - hidden tab → stop polling
-  //  - visible + idle → every 30s
-  //  - visible + recently interacted (boost window) → every 15s
-  //  - returning to foreground → immediate poll
   // -----------------------------------------------------------------------
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
     const poll = async () => {
+      if (presenceSocketRef.current?.isConnected()) return;
       try {
         const items = await radarApi.inbox(profileRef.current.id);
         if (stopped) return;
@@ -593,11 +641,14 @@ export default function App() {
     };
 
     const step = async () => {
-      await poll();
       if (stopped) return;
-      if (document.visibilityState !== 'visible') return; // hidden → stop scheduling
+      if (document.visibilityState !== 'visible') return;
+      if (!presenceSocketRef.current?.isConnected()) {
+        await poll();
+      }
+      if (stopped) return;
       const recentlyActive = Date.now() - lastInteractAtRef.current < 60_000;
-      timer = setTimeout(step, recentlyActive ? 15000 : 30000);
+      timer = setTimeout(step, recentlyActive ? 20_000 : 45_000);
     };
 
     const onVisibility = () => {
@@ -611,26 +662,31 @@ export default function App() {
     };
 
     document.addEventListener('visibilitychange', onVisibility);
-    if (document.visibilityState === 'visible') step();
+    // Give WS 3s to establish on initial load before starting HTTP fallback poll
+    timer = setTimeout(step, 3000);
 
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [handleInboxItems]);
 
   // -----------------------------------------------------------------------
-  // Offline beacon on page close
+  // Offline beacon on page close (only needed if WS isn't open — WS close cleans up automatically)
   // -----------------------------------------------------------------------
   useEffect(() => {
-    const h = () => radarApi.offline(profileRef.current);
+    const h = () => {
+      if (!presenceSocketRef.current?.isConnected()) {
+        radarApi.offline(profileRef.current);
+      }
+    };
     window.addEventListener('pagehide', h);
     return () => window.removeEventListener('pagehide', h);
   }, []);
 
   // -----------------------------------------------------------------------
-  // GPS 持续精化：watchPosition 后台提升精度到街道级，完成后逆地理编码显示街道
+  // GPS 持续精化：watchPosition 后台提升精度，节流上报（>= 30s 且位移 >= 80m）
   // -----------------------------------------------------------------------
   const stopGpsWatchRef = useRef<(() => void) | null>(null);
 
@@ -638,17 +694,18 @@ export default function App() {
     stopGpsWatchRef.current?.();
     stopGpsWatchRef.current = startGpsWatch(
       (lat, lng, acc) => {
-        // 已拿到可用坐标（acc≤200 粗定位）→ 提示条淡出，后台继续精化到街道级
         setIsLocating(false);
         const jitter = applyJitter(lat, lng);
         setMyProfile((prev) => ({ ...prev, lat, lng, jitterLat: jitter.lat, jitterLng: jitter.lng, accuracy: acc }));
         setLocationName(`GPS 定位 · 精度 ±${Math.round(acc)}m`);
-        // WS mode: push live position (throttled ~10s); HTTP fallback: scan.
         const sock = presenceSocketRef.current;
         if (sock && sock.isConnected()) {
           const now = Date.now();
-          if (now - lastWsPresenceAtRef.current > 10_000) {
+          const prevPos = lastWsPosRef.current;
+          const movedMeters = prevPos ? calculateDistance(prevPos.lat, prevPos.lng, lat, lng) : Infinity;
+          if (now - lastWsPresenceAtRef.current >= 30_000 && movedMeters >= 80) {
             lastWsPresenceAtRef.current = now;
+            lastWsPosRef.current = { lat, lng };
             pushPresence(lat, lng);
           }
           return;
@@ -852,7 +909,8 @@ export default function App() {
   }, [recomputeNearbyFromPresence, notify]);
 
   // -----------------------------------------------------------------------
-  // Interactions — local log + fire-and-forget API call
+  // Interactions — WS-first (0 Worker HTTP requests + 20:1 DO billing),
+  // skips network for local patrol demo targets, client rate-guard + HTTP fallback
   // -----------------------------------------------------------------------
   const addLog = (type: string, fromName: string, fromAssistant: string, toId: string, msg: string): TacticalInteraction => {
     const log: TacticalInteraction = {
@@ -869,7 +927,44 @@ export default function App() {
     return log;
   };
 
+  const clientInteractHistoryRef = useRef<number[]>([]);
+  const dispatchInteraction = (
+    doc: DoctorProfile,
+    type: 'SANITY' | 'INVITE' | 'CLUE' | 'PING',
+    message: string,
+  ): boolean => {
+    // Local patrol demo targets never need server quota
+    if (doc.isDrillTarget) return true;
+
+    const now = Date.now();
+    clientInteractHistoryRef.current = clientInteractHistoryRef.current.filter((t) => now - t < 60_000);
+    if (clientInteractHistoryRef.current.length >= 12) {
+      const waitSec = Math.max(1, Math.ceil((60_000 - (now - clientInteractHistoryRef.current[0])) / 1000));
+      notify(`⏳ 操作频率触发保护，请 ${waitSec} 秒后再试`, 'rose');
+      return false;
+    }
+    clientInteractHistoryRef.current.push(now);
+    lastInteractAtRef.current = now;
+
+    const payload = {
+      type,
+      fromDoctorId: myProfile.id,
+      fromDoctorName: myProfile.name,
+      fromAssistantName: myProfile.assistant.cnName,
+      toDoctorId: doc.id,
+      message,
+    };
+    const sock = presenceSocketRef.current;
+    if (sock && sock.sendInteract(payload)) {
+      return true;
+    }
+    radarApi.interact(payload);
+    return true;
+  };
+
   const handleSendSanity = (doc: DoctorProfile) => {
+    const msg = `向 ${doc.name} 投递了一瓶【应急理智顶剂】(+10 理智)`;
+    if (!dispatchInteraction(doc, 'SANITY', msg)) return;
     setNearbyDoctors((prev) =>
       prev.map((d) =>
         d.id === doc.id
@@ -877,63 +972,29 @@ export default function App() {
           : d,
       ),
     );
-    const msg = `向 ${doc.name} 投递了一瓶【应急理智顶剂】(+10 理智)`;
     addLog('SANITY', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
-    lastInteractAtRef.current = Date.now();
-    radarApi.interact({
-      type: 'SANITY',
-      fromDoctorId: myProfile.id,
-      fromDoctorName: myProfile.name,
-      fromAssistantName: myProfile.assistant.cnName,
-      toDoctorId: doc.id,
-      message: msg,
-    });
     notify(`⚡ 已向 ${doc.name} 赠送理智 (+10)`, 'gold');
   };
 
   const handleSendInvite = (doc: DoctorProfile, drillType: string = '危机合约演练') => {
     const code = `PRTS-${Math.floor(1000 + Math.random() * 9000)}-EX`;
     const msg = `已向 ${doc.name} 发起【${drillType}】组队邀请，暗号：${code}`;
+    if (!dispatchInteraction(doc, 'INVITE', msg)) return;
     addLog('INVITE', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
-    lastInteractAtRef.current = Date.now();
-    radarApi.interact({
-      type: 'INVITE',
-      fromDoctorId: myProfile.id,
-      fromDoctorName: myProfile.name,
-      fromAssistantName: myProfile.assistant.cnName,
-      toDoctorId: doc.id,
-      message: msg,
-    });
     notify(`⚔️ 邀请已发送至 ${doc.name} · 暗号 ${code}`, 'gold');
   };
 
   const handleSendClue = (doc: DoctorProfile, clueNum: number) => {
     const msg = `已将【线索 ${clueNum}】投递至 ${doc.name} 的会客室`;
+    if (!dispatchInteraction(doc, 'CLUE', msg)) return;
     addLog('CLUE', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
-    lastInteractAtRef.current = Date.now();
-    radarApi.interact({
-      type: 'CLUE',
-      fromDoctorId: myProfile.id,
-      fromDoctorName: myProfile.name,
-      fromAssistantName: myProfile.assistant.cnName,
-      toDoctorId: doc.id,
-      message: msg,
-    });
     notify(`📜 线索 ${clueNum} 已发送至 ${doc.name}`, 'cyan');
   };
 
   const handleSendMessage = (doc: DoctorProfile, msg: string) => {
     const logMsg = `密话 ➔ ${doc.name}：“${msg}”`;
+    if (!dispatchInteraction(doc, 'PING', logMsg)) return;
     addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, logMsg);
-    lastInteractAtRef.current = Date.now();
-    radarApi.interact({
-      type: 'PING',
-      fromDoctorId: myProfile.id,
-      fromDoctorName: myProfile.name,
-      fromAssistantName: myProfile.assistant.cnName,
-      toDoctorId: doc.id,
-      message: logMsg,
-    });
     notify(`💬 消息已发送至 ${doc.name}`, 'emerald');
   };
 
@@ -1032,6 +1093,9 @@ export default function App() {
       />
 
       <main className="flex-1 w-full relative overflow-hidden flex flex-col">
+        {/* Fair FIFO Queue Waiting Banner (shown only when capacity is full) */}
+        <QueueStatusBanner queueState={queueState} />
+
         {/* Global Non-Blocking Toast Notice */}
         {prtsNotice && (
           <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[650] max-w-[calc(100vw-2rem)] pointer-events-none animate-in fade-in slide-in-from-top-2">
@@ -1060,16 +1124,8 @@ export default function App() {
             onSelectDoctor={(doc) => setSelectedDoctor(doc)}
             onSendSanity={handleSendSanity}
             onSendGreet={(doc, msg) => {
+              if (!dispatchInteraction(doc, 'PING', msg)) return;
               addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, `向 ${doc.name} 打招呼：${msg}`);
-              lastInteractAtRef.current = Date.now();
-              radarApi.interact({
-                type: 'PING',
-                fromDoctorId: myProfile.id,
-                fromDoctorName: myProfile.name,
-                fromAssistantName: myProfile.assistant.cnName,
-                toDoctorId: doc.id,
-                message: msg,
-              });
             }}
             onRefreshScan={() => handleManualRefresh()}
             filter={filter}
@@ -1132,6 +1188,9 @@ export default function App() {
         onToggleDrillMode={() => setDrillMode((v) => !v)}
         onOpenFriendLinks={() => setIsFriendLinksModalOpen(true)}
         onOpenPrivacy={() => setIsPrivacyOpen(true)}
+        wsConnected={wsConnected}
+        serverStats={serverStats}
+        queueState={queueState}
       />
 
       {selectedDoctor && (

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   Compass,
   ExternalLink,
   Globe,
@@ -11,7 +12,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { DoctorProfile, RadarFilter, ServerRegion } from '../types';
+import { DoctorProfile, QueueState, RadarFilter, ServerRegion } from '../types';
 import { prtsAudio } from '../utils/audio';
 
 interface SettingsDrawerProps {
@@ -32,6 +33,9 @@ interface SettingsDrawerProps {
   onToggleDrillMode: () => void;
   onOpenFriendLinks: () => void;
   onOpenPrivacy: () => void;
+  wsConnected?: boolean;
+  serverStats?: { online: number; capacity: number } | null;
+  queueState?: QueueState | null;
 }
 
 const SERVER_OPTIONS: Array<{ id: ServerRegion | 'ALL'; label: string }> = [
@@ -61,6 +65,9 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   onToggleDrillMode,
   onOpenFriendLinks,
   onOpenPrivacy,
+  wsConnected = false,
+  serverStats = null,
+  queueState = null,
 }) => {
   const [beaconMsg, setBeaconMsg] = useState('');
   const [beaconBusy, setBeaconBusy] = useState(false);
@@ -115,6 +122,40 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {/* 0. Live Channel & Free-Tier Protection Status */}
+          <section className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-300 font-medium flex items-center gap-1.5">
+                <Activity size={13} className={wsConnected ? 'text-emerald-400' : 'text-slate-400'} />
+                <span>实时通道状态</span>
+              </span>
+              <span
+                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                  queueState
+                    ? 'bg-[#ffde00]/16 text-[#ffde00]'
+                    : wsConnected
+                    ? 'bg-emerald-500/16 text-emerald-300'
+                    : 'bg-white/[0.06] text-slate-400'
+                }`}
+              >
+                {queueState
+                  ? queueState.mode === 'full'
+                    ? '通道暂满'
+                    : `排队第 ${queueState.position ?? 1} 位`
+                  : wsConnected
+                  ? 'WS 省流直连'
+                  : '本地演示模式'}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between">
+              <span>已启用 WS 互动复用、零轮询与公平排队限流</span>
+              {serverStats && (
+                <span className="font-mono text-[#00e5ff] shrink-0 ml-2">
+                  {serverStats.online}/{serverStats.capacity}
+                </span>
+              )}
+            </div>
+          </section>
           {/* 1. Location & Privacy Camouflage */}
           <section className="space-y-3">
             <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400 flex items-center gap-1.5">

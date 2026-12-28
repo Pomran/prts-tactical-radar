@@ -247,13 +247,36 @@ export interface LightPresence {
   isOnline: boolean;
 }
 
+/** Fair FIFO queue state pushed by the Presence DO when capacity is full. */
+export interface QueueState {
+  mode: 'queued' | 'full';
+  position?: number;
+  totalQueued?: number;
+  online: number;
+  capacity: number;
+  estimatedWaitSec?: number;
+  retryAfterSec?: number;
+}
+
 /** Messages the Presence WS can push to the client. */
 export type PresenceMessage =
-  | { type: 'presence:init'; users: LightPresence[] }
+  | { type: 'presence:init'; users: LightPresence[]; online?: number; capacity?: number }
   | { type: 'presence:join'; user: LightPresence }
   | { type: 'presence:update'; user: LightPresence }
   | { type: 'presence:leave'; userId: string }
-  | { type: 'inbox:deliver'; items: TacticalInteraction[] };
+  | { type: 'beacons:init'; beacons: Array<Record<string, unknown>> }
+  | { type: 'inbox:deliver'; items: TacticalInteraction[] }
+  | {
+      type: 'queue:status';
+      position: number;
+      totalQueued: number;
+      online: number;
+      capacity: number;
+      estimatedWaitSec: number;
+    }
+  | { type: 'queue:promoted'; online: number; capacity: number }
+  | { type: 'queue:full'; online: number; capacity: number; retryAfterSec: number }
+  | { type: 'rate:limited'; action: string; retryAfterSec: number; reason?: string };
 
 export interface PromptTemplate {
   id: string;

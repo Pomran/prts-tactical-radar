@@ -128,6 +128,10 @@ async function handlePing(request: Request, env: Env): Promise<Response> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  if (res.status === 429) {
+    const errData: any = await res.json().catch(() => ({ ok: false, error: 'capacity_full', retryAfterSec: 10 }));
+    return json(errData, 429);
+  }
   await res.arrayBuffer(); // drain
   if (!res.ok) return json({ ok: false, error: 'presence failed' }, 502);
 
@@ -166,10 +170,12 @@ async function handleScan(request: Request, env: Env): Promise<Response> {
 
   return json({
     ok: true,
-    doctors: doctors.slice(0, 120),
+    doctors: doctors.slice(0, 100),
     scan_cache: data?.scan_cache || 'ws',
     scan_cells: data?.scan_cells ?? 0,
     beacon_count: beacons.length,
+    online: data?.online ?? 0,
+    capacity: data?.capacity ?? 800,
   });
 }
 
@@ -182,13 +188,14 @@ async function handleInteract(request: Request, env: Env): Promise<Response> {
   if (!validTypes.includes(type)) return json({ error: 'Invalid interaction type' }, 400);
   if (!str(body.toDoctorId, 64)) return json({ error: 'Missing toDoctorId' }, 400);
 
-  // Written to D1 + pushed to the recipient's live socket by the DO.
+  // Delivered in-memory over WS (if online) or written to D1 (if offline) by the DO.
   const res = await presenceStub(env).fetch('https://presence.local/interact', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const data: any = await res.json().catch(() => ({ ok: false }));
+  if (res.status === 429) return json(data, 429);
   if (!data?.ok) return json({ error: 'Failed to deliver' }, 502);
   return json({ ok: true });
 }
@@ -241,6 +248,7 @@ async function handleBeaconPut(request: Request, env: Env): Promise<Response> {
 
   const ok = await putBeacon(env.DB, parsed.doc, parsed.lat, parsed.lng, parsed.message);
   if (!ok) return json({ error: 'Failed to store beacon' }, 502);
+  presenceStub(env).fetch('https://presence.local/beacons/invalidate', { method: 'POST' }).catch(() => {});
   return json({ ok: true });
 }
 
@@ -249,6 +257,7 @@ async function handleBeaconDelete(request: Request, env: Env): Promise<Response>
   const id = url.searchParams.get('id') || '';
   if (!id) return json({ error: 'Missing id' }, 400);
   await removeBeacon(env.DB, id);
+  presenceStub(env).fetch('https://presence.local/beacons/invalidate', { method: 'POST' }).catch(() => {});
   return json({ ok: true });
 }
 
@@ -351,24 +360,43 @@ async function handleGeoIP(request: Request, env: Env): Promise<Response> {
 }
 
 // ---------------------------------------------------------------------------
-// Simple per-isolate rate limiter (best-effort abuse prevention)
+// Per-isolate sliding-window rate limiter (protects Free Tier 100k req/day)
 // ---------------------------------------------------------------------------
 interface RateEntry { count: number; resetAt: number; }
 const rateBuckets = new Map<string, RateEntry>();
 
-function rateLimit(key: string, limit: number, windowSec: number): boolean {
+function checkRateLimit(key: string, limit: number, windowSec: number): number {
   const now = Date.now();
+  if (rateBuckets.size > 4000) {
+    for (const [k, v] of rateBuckets) {
+      if (now >= v.resetAt) rateBuckets.delete(k);
+    }
+  }
   const entry = rateBuckets.get(key);
   if (!entry || now >= entry.resetAt) {
     rateBuckets.set(key, { count: 1, resetAt: now + windowSec * 1000 });
-    return true;
+    return 0;
   }
   entry.count += 1;
   if (entry.count > limit) {
-    rateBuckets.set(key, { count: entry.count, resetAt: entry.resetAt });
-    return false;
+    return Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
   }
-  return true;
+  return 0;
+}
+
+function rateLimitResponse(retryAfterSec: number): Response {
+  return new Response(
+    JSON.stringify({ ok: false, error: 'rate_limited', retryAfterSec }),
+    {
+      status: 429,
+      headers: {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*',
+        'Retry-After': String(retryAfterSec),
+        'Cache-Control': 'no-store',
+      },
+    },
+  );
 }
 
 function clientKey(request: Request): string {
@@ -388,29 +416,41 @@ export default {
       return new Response(null, {
         headers: {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+          'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
           'Access-Control-Allow-Headers': 'Content-Type',
         },
       });
     }
 
-    // WebSocket upgrade → hand off to the Presence DO.
+    // WebSocket upgrade → protect connect storm, then hand off to the Presence DO.
     if (url.pathname === '/api/radar/ws') {
+      const retryWs = checkRateLimit(`ws:${clientKey(request)}`, 8, 30);
+      if (retryWs > 0) return rateLimitResponse(retryWs);
       return presenceStub(env).fetch(request);
     }
 
     // API routes
     if (url.pathname.startsWith('/api/')) {
+      const ip = clientKey(request);
       const isWriteEndpoint =
         (url.pathname === '/api/radar/ping' && request.method === 'POST') ||
         (url.pathname === '/api/radar/interact' && request.method === 'POST') ||
         (url.pathname === '/api/radar/offline' && request.method === 'POST') ||
         (url.pathname === '/api/radar/beacon' && request.method === 'POST') ||
         (url.pathname === '/api/radar/beacon' && request.method === 'DELETE');
-      if (isWriteEndpoint && !rateLimit(`w:${clientKey(request)}`, 10, 10)) {
-        return json({ error: 'Too many requests, slow down' }, 429);
+      if (isWriteEndpoint) {
+        const retryWrite = checkRateLimit(`w:${ip}`, 10, 10);
+        if (retryWrite > 0) return rateLimitResponse(retryWrite);
+      } else {
+        const retryRead = checkRateLimit(`r:${ip}`, 30, 30);
+        if (retryRead > 0) return rateLimitResponse(retryRead);
       }
       try {
+        if (url.pathname === '/api/radar/stats' && request.method === 'GET') {
+          const statsRes = await presenceStub(env).fetch('https://presence.local/stats');
+          const statsData = await statsRes.json().catch(() => ({ ok: false }));
+          return json(statsData, statsRes.ok ? 200 : 502);
+        }
         if (url.pathname === '/api/radar/ping' && request.method === 'POST') {
           return await handlePing(request, env);
         }
