@@ -9,7 +9,7 @@ import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { FriendLinksModal } from './components/FriendLinksModal';
 import type { ProfileConsolePanel } from './components/OperatorConsoleView';
 import { DoctorProfile, Operator, QueueState, RadarFilter, TacticalInteraction } from './types';
-import { FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
+import { FUSED_OPERATORS } from './data/consoleCatalog';
 import { TACTICAL_HOTSPOTS, applyJitter, wgs84ToGcj02, calculateDistance } from './utils/geoutils';
 import { getRadarCellSignature } from '@/shared/radarSpatial';
 import { prtsAudio } from './utils/audio';
@@ -199,8 +199,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('radar');
   const [consoleTargetAsset, setConsoleTargetAsset] = useState<string | null>(null);
   const [profilePanel, setProfilePanel] = useState<ProfileConsolePanel>('profile');
-  // Active street patrol ambience ON by default so users never land on a dead-empty map
-  const [drillMode, setDrillMode] = useState(true);
   const [prtsNotice, setPrtsNotice] = useState<{ text: string; tone: 'cyan' | 'gold' | 'emerald' | 'rose' } | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -933,9 +931,6 @@ export default function App() {
     type: 'SANITY' | 'INVITE' | 'CLUE' | 'PING',
     message: string,
   ): boolean => {
-    // Local patrol demo targets never need server quota
-    if (doc.isDrillTarget) return true;
-
     const now = Date.now();
     clientInteractHistoryRef.current = clientInteractHistoryRef.current.filter((t) => now - t < 60_000);
     if (clientInteractHistoryRef.current.length >= 12) {
@@ -1026,23 +1021,10 @@ export default function App() {
     setActiveTab('profile');
   }, []);
 
-  // Optional local patrol demo doctors when exploring solo
-  const drillDoctors = useMemo(() => {
-    if (!drillMode) return [];
-    const baseLat = Number.isFinite(myProfile.lat) ? myProfile.lat : TACTICAL_HOTSPOTS[0].lat;
-    const baseLng = Number.isFinite(myProfile.lng) ? myProfile.lng : TACTICAL_HOTSPOTS[0].lng;
-    return createTacticalDrillDoctors(baseLat, baseLng);
-  }, [drillMode, myProfile.lat, myProfile.lng]);
-
   // -----------------------------------------------------------------------
   // Filtering
   // -----------------------------------------------------------------------
-  const allDoctors = useMemo(
-    () => (drillMode ? [...nearbyDoctors, ...drillDoctors] : nearbyDoctors),
-    [nearbyDoctors, drillDoctors, drillMode],
-  );
-
-  const filteredDoctors = allDoctors.filter((doc) => {
+  const filteredDoctors = nearbyDoctors.filter((doc) => {
     if (filter.server !== 'ALL' && doc.server !== filter.server) return false;
     if (filter.onlyOnline && !doc.isOnline) return false;
     if (filter.hasSupport && doc.supportOperators.length === 0) return false;
@@ -1184,8 +1166,6 @@ export default function App() {
         beaconActive={beaconActive}
         onPlaceBeacon={handlePlaceBeacon}
         onRemoveBeacon={handleRemoveBeacon}
-        drillMode={drillMode}
-        onToggleDrillMode={() => setDrillMode((v) => !v)}
         onOpenFriendLinks={() => setIsFriendLinksModalOpen(true)}
         onOpenPrivacy={() => setIsPrivacyOpen(true)}
         wsConnected={wsConnected}

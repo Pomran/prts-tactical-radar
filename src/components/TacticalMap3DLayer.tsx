@@ -79,9 +79,6 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
   const headingRef = useRef(0);
   const waypointRef = useRef<{ lat: number; lng: number; targetDocId?: string } | null>(null);
   const keysRef = useRef({ up: false, down: false, left: false, right: false });
-  const patrolStateRef = useRef<
-    Map<string, { lat: number; lng: number; targetLat: number; targetLng: number; yaw: number; waitUntil: number }>
-  >(new Map());
 
   const [internalLockedId, setInternalLockedId] = useState<string | null>(null);
   const lockedDoctorId = focusedDoctorId !== undefined ? focusedDoctorId : internalLockedId;
@@ -183,9 +180,8 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
     const onMapClick = (e: L.LeafletMouseEvent) => {
       const clickPt = e.containerPoint;
       for (const doc of active3DDoctorsRef.current) {
-        const ps = patrolStateRef.current.get(doc.id);
-        const dLat = ps ? ps.lat : doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-        const dLng = ps ? ps.lng : doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
+        const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
+        const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
         const pt = map.latLngToContainerPoint([dLat, dLng]);
         if (Math.hypot(clickPt.x - pt.x, clickPt.y - (pt.y - 28)) < 46) {
           prtsAudio.playTargetDetected();
@@ -332,46 +328,10 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         const anchorLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
         const anchorLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
 
-        let dLat = anchorLat;
-        let dLng = anchorLng;
+        const dLat = anchorLat;
+        const dLng = anchorLng;
         let docMotion: StageMotionMode = 'idle';
         let docYaw = -0.22;
-
-        // Subtle calm stroll for demo/patrol doctors so streets feel gently alive
-        if (doc.isDrillTarget && !doc.isBeacon) {
-          let ps = patrolStateRef.current.get(doc.id);
-          if (!ps) {
-            ps = {
-              lat: anchorLat,
-              lng: anchorLng,
-              targetLat: anchorLat + (Math.random() - 0.5) * 0.0012,
-              targetLng: anchorLng + (Math.random() - 0.5) * 0.0012,
-              yaw: -0.22,
-              waitUntil: nowSec + 2 + Math.random() * 3,
-            };
-            patrolStateRef.current.set(doc.id, ps);
-          }
-          const nearPlayer = calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, ps.lat, ps.lng) < PROXIMITY_METERS;
-          if (lockedRef.current !== doc.id && !nearPlayer && nowSec > ps.waitUntil) {
-            const pDLat = ps.targetLat - ps.lat;
-            const pDLng = ps.targetLng - ps.lng;
-            const pDist = Math.hypot(pDLat, pDLng * cosLat);
-            const pStep = degPerSec * 0.24 * dt;
-            if (pDist <= pStep * 1.5) {
-              ps.waitUntil = nowSec + 3 + Math.random() * 4;
-              ps.targetLat = anchorLat + (Math.random() - 0.5) * 0.0015;
-              ps.targetLng = anchorLng + (Math.random() - 0.5) * 0.0015;
-            } else {
-              ps.lat += (pDLat / pDist) * pStep;
-              ps.lng += ((pDLng * cosLat) / pDist) * (pStep / cosLat);
-              ps.yaw = Math.atan2((pDLng * cosLat) / pDist, -(pDLat / pDist));
-              docMotion = 'run';
-            }
-          }
-          dLat = ps.lat;
-          dLng = ps.lng;
-          docYaw = ps.yaw;
-        }
 
         const distM = Math.round(calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, dLat, dLng));
         const pt = map.latLngToContainerPoint([dLat, dLng]);
@@ -461,9 +421,8 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
 
   const fireSocialAction = (doc: DoctorProfile, kind: 'sanity' | 'greet') => {
     if (!map || !sceneRef.current) return;
-    const ps = patrolStateRef.current.get(doc.id);
-    const dLat = ps ? ps.lat : doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-    const dLng = ps ? ps.lng : doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
+    const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
+    const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
     const fromPt = map.latLngToContainerPoint([avatarPosRef.current.lat, avatarPosRef.current.lng]);
     const toPt = map.latLngToContainerPoint([dLat, dLng]);
 

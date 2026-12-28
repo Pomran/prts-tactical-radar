@@ -22,47 +22,69 @@ jobs:
           cache: npm
       - run: npm ci
 
-      - name: Inject AMap JS API env for build
+      - name: Inject build env (AMap + optional R2 public CDN)
         run: |
           cat > .env.local <<'EOF'
           VITE_AMAP_KEY="${{ secrets.VITE_AMAP_KEY }}"
           VITE_AMAP_SECURITY_JS_CODE="${{ secrets.VITE_AMAP_SECURITY_JS_CODE }}"
+          VITE_MODEL_BASE_URL="${{ vars.VITE_MODEL_BASE_URL }}"
+          VITE_PORTRAIT_BASE_URL="${{ vars.VITE_PORTRAIT_BASE_URL }}"
           EOF
+      - run: npm run lint
+      - run: npm run lint:worker
       - run: npm run build
 
       - name: Generate wrangler config
+        env:
+          CF_WORKER_NAME: ${{ vars.CF_WORKER_NAME }}
+          CF_ROUTE_PATTERN: ${{ vars.CF_ROUTE_PATTERN }}
+          CF_ZONE_NAME: ${{ vars.CF_ZONE_NAME }}
+          CF_KV_NAMESPACE_ID: ${{ secrets.CF_KV_NAMESPACE_ID }}
+          CF_D1_DATABASE_NAME: ${{ vars.CF_D1_DATABASE_NAME }}
+          CF_D1_DATABASE_ID: ${{ secrets.CF_D1_DATABASE_ID }}
+          CF_R2_BUCKET_NAME: ${{ vars.CF_R2_BUCKET_NAME }}
+          GAODE_KEY: ${{ secrets.GAODE_KEY }}
+          MAX_ONLINE_DOCTORS: ${{ vars.MAX_ONLINE_DOCTORS }}
+          MAX_QUEUE_SLOTS: ${{ vars.MAX_QUEUE_SLOTS }}
         run: |
-          cat > wrangler.jsonc <<'EOF'
-          {
-            "name": "${{ vars.CF_WORKER_NAME }}",
-            "main": "worker/src/index.ts",
-            "compatibility_date": "2024-01-01",
-            "routes": [
-              { "pattern": "${{ vars.CF_ROUTE_PATTERN }}", "zone_name": "${{ vars.CF_ZONE_NAME }}" }
-            ],
-            "kv_namespaces": [
-              { "binding": "RADAR_KV", "id": "${{ secrets.CF_KV_NAMESPACE_ID }}" }
-            ],
-            "durable_objects": {
-              "bindings": [
-                { "name": "PRESENCE", "class_name": "PresenceCoordinator" }
-              ]
-            },
-            "migrations": [
-              { "tag": "v1", "new_sqlite_classes": ["PresenceCoordinator"] }
-            ],
-            "d1_databases": [
-              {
-                "binding": "DB",
-                "database_name": "${{ vars.CF_D1_DATABASE_NAME }}",
-                "database_id": "${{ secrets.CF_D1_DATABASE_ID }}",
-                "migrations_dir": "./migrations"
+          node -e '
+            const fs = require("fs");
+            const cfg = {
+              name: process.env.CF_WORKER_NAME,
+              main: "worker/src/index.ts",
+              compatibility_date: "2024-01-01",
+              routes: [
+                { pattern: process.env.CF_ROUTE_PATTERN, zone_name: process.env.CF_ZONE_NAME }
+              ],
+              kv_namespaces: [
+                { binding: "RADAR_KV", id: process.env.CF_KV_NAMESPACE_ID }
+              ],
+              durable_objects: {
+                bindings: [{ name: "PRESENCE", class_name: "PresenceCoordinator" }]
+              },
+              migrations: [
+                { tag: "v1", new_sqlite_classes: ["PresenceCoordinator"] }
+              ],
+              d1_databases: [
+                {
+                  binding: "DB",
+                  database_name: process.env.CF_D1_DATABASE_NAME,
+                  database_id: process.env.CF_D1_DATABASE_ID,
+                  migrations_dir: "./migrations"
+                }
+              ],
+              assets: { directory: "./dist" },
+              vars: {
+                GAODE_KEY: process.env.GAODE_KEY || "",
+                MAX_ONLINE_DOCTORS: process.env.MAX_ONLINE_DOCTORS || "800",
+                MAX_QUEUE_SLOTS: process.env.MAX_QUEUE_SLOTS || "400"
               }
-            ],
-            "assets": { "directory": "./dist" },
-            "vars": { "GAODE_KEY": "${{ secrets.GAODE_KEY }}" }
-          }
-          EOF
+            };
+            if (process.env.CF_R2_BUCKET_NAME) {
+              cfg.r2_buckets = [{ binding: "MODELS_BUCKET", bucket_name: process.env.CF_R2_BUCKET_NAME }];
+            }
+            fs.writeFileSync("wrangler.jsonc", JSON.stringify(cfg, null, 2));
+          '
 
       - name: Deploy to Cloudflare Workers
         env:

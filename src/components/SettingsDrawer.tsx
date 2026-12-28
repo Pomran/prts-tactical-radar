@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Shield,
   ShieldCheck,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { DoctorProfile, QueueState, RadarFilter, ServerRegion } from '../types';
@@ -29,8 +28,6 @@ interface SettingsDrawerProps {
   beaconActive: boolean;
   onPlaceBeacon: (message: string) => Promise<boolean>;
   onRemoveBeacon: () => Promise<boolean>;
-  drillMode: boolean;
-  onToggleDrillMode: () => void;
   onOpenFriendLinks: () => void;
   onOpenPrivacy: () => void;
   wsConnected?: boolean;
@@ -61,8 +58,6 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
   beaconActive,
   onPlaceBeacon,
   onRemoveBeacon,
-  drillMode,
-  onToggleDrillMode,
   onOpenFriendLinks,
   onOpenPrivacy,
   wsConnected = false,
@@ -144,7 +139,7 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                     : `排队第 ${queueState.position ?? 1} 位`
                   : wsConnected
                   ? 'WS 省流直连'
-                  : '本地演示模式'}
+                  : '等待连接'}
               </span>
             </div>
             <div className="text-[11px] text-slate-400 flex items-center justify-between">
@@ -397,39 +392,8 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
             </div>
           </section>
 
-          {/* 4. Patrol Demo Toggle */}
-          <section className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-3">
-            <div>
-              <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                <Sparkles size={13} className="text-[#ffde00]" />
-                <span>周边演示博士巡逻</span>
-              </div>
-              <div className="text-[11px] text-slate-400 mt-0.5">
-                周边暂无真人时展示 5 位演示博士以便体验互动
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={drillMode}
-              onClick={() => {
-                prtsAudio.playClick();
-                onToggleDrillMode();
-              }}
-              className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                drillMode ? 'bg-[#ffde00]' : 'bg-slate-700'
-              }`}
-            >
-              <span
-                className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  drillMode ? 'translate-x-5' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </section>
-
-          {/* 5. About & Open Source Attribution */}
-          <section className="pt-2 border-t border-white/[0.07] space-y-2.5 text-[11px] text-slate-400">
+          {/* 4. About & Open Source Attribution */}
+          <section className="pt-2 border-t border-white/[0.07] space-y-3 text-[11px] text-slate-400">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -461,22 +425,36 @@ export const SettingsDrawer: React.FC<SettingsDrawerProps> = ({
                 rel="noopener noreferrer"
                 className="px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-slate-300 flex items-center gap-1.5 transition-colors"
               >
-                <span>开源仓库</span>
+                <span>prts-tactical-radar</span>
                 <ExternalLink size={11} />
               </a>
             </div>
-            <p className="text-[10px] leading-relaxed text-slate-500">
-              3D 干员模型与渲染立绘来自{' '}
-              <a
-                href="https://github.com/Douglath/arknights-character-console"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-slate-400 hover:text-[#ffde00] underline underline-offset-2"
-              >
-                Douglath / arknights-character-console
-              </a>{' '}
-              (CC BY-NC 4.0)。明日方舟相关 IP 归鹰角网络 / Yostar 所有，本项目为非商业同人作品。
-            </p>
+            <div className="p-3 rounded-xl bg-white/[0.025] border border-white/[0.06] space-y-1.5 text-[10px] leading-relaxed text-slate-400">
+              <p>
+                同人 3D 模型与渲染立绘资源：{' '}
+                <a
+                  href="https://github.com/Douglath/arknights-character-console"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-200 hover:text-[#ffde00] underline underline-offset-2"
+                >
+                  Douglath / arknights-character-console
+                </a>{' '}
+                （
+                <a
+                  href="https://creativecommons.org/licenses/by-nc/4.0/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-slate-200 hover:text-[#00e5ff] underline underline-offset-2"
+                >
+                  CC BY-NC 4.0
+                </a>
+                ，模型未修改，集成用于 PRTS 3D 社交雷达展示）。
+              </p>
+              <p className="text-slate-500">
+                本项目为非官方非商业同人作品。《明日方舟》相关角色与 IP 归上海鹰角网络科技有限公司（Hypergryph）及 Yostar 所有，联动角色版权归各自权利人所有。
+              </p>
+            </div>
           </section>
         </div>
       </aside>

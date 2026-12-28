@@ -175,8 +175,6 @@ export interface DoctorProfile {
   isBeacon?: boolean;
   /** Beacon message left by an offline doctor. */
   beaconMessage?: string;
-  /** Simulated drill target (本地战术演习模拟目标) — only when drill mode is active. */
-  isDrillTarget?: boolean;
 }
 
 export interface RadarFilter {

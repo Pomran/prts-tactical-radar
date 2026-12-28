@@ -534,15 +534,24 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
                   <Save size={14} />
                   <span>{isProfileDirty ? '保存名片修改' : '保存名片'}</span>
                 </button>
-                <p className="text-[10px] text-center text-slate-500">
-                  在下方列表点击任意干员即可 3D 试看并切换助理 · 模型来源{' '}
+                <p className="text-[10px] text-center text-slate-500 leading-relaxed">
+                  模型来源{' '}
                   <a
                     href="https://github.com/Douglath/arknights-character-console"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-slate-400 hover:text-slate-200 underline underline-offset-2"
+                    className="text-slate-400 hover:text-[#ffde00] underline underline-offset-2"
                   >
-                    Douglath (CC BY-NC 4.0)
+                    Douglath / arknights-character-console
+                  </a>{' '}
+                  ·{' '}
+                  <a
+                    href="https://creativecommons.org/licenses/by-nc/4.0/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2"
+                  >
+                    CC BY-NC 4.0
                   </a>
                 </p>
               </div>
@@ -628,18 +637,32 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
                 )}
               </div>
 
-              <p className="text-[10px] text-center text-slate-500 pt-2">
-                3D 模型来源{' '}
-                <a
-                  href="https://github.com/Douglath/arknights-character-console"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-slate-400 hover:text-slate-200 underline underline-offset-2"
-                >
-                  Douglath / arknights-character-console
-                </a>{' '}
-                (CC BY-NC 4.0)
-              </p>
+              <div className="pt-2 space-y-1 text-[10px] text-center text-slate-500 leading-relaxed">
+                <div className="font-mono text-slate-600">
+                  {activeRecord.form} · {activeRecord.asset.slice(0, 12)}
+                </div>
+                <p>
+                  同人模型资源：{' '}
+                  <a
+                    href="https://github.com/Douglath/arknights-character-console"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-[#ffde00] underline underline-offset-2"
+                  >
+                    Douglath / arknights-character-console
+                  </a>{' '}
+                  ·{' '}
+                  <a
+                    href="https://creativecommons.org/licenses/by-nc/4.0/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2"
+                  >
+                    CC BY-NC 4.0
+                  </a>{' '}
+                  （未修改 · 角色版权归鹰角网络及各自版权方）
+                </p>
+              </div>
             </div>
           )}
         </aside>
