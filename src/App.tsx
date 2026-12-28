@@ -4,9 +4,9 @@ import { RadarView } from './components/RadarView';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { CommsLogModal } from './components/CommsLogModal';
 import { DoctorDetailModal } from './components/DoctorDetailModal';
-import { MyProfileModal } from './components/MyProfileModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { FriendLinksModal } from './components/FriendLinksModal';
+import type { ProfileConsolePanel } from './components/OperatorConsoleView';
 import { DoctorProfile, Operator, RadarFilter, TacticalInteraction } from './types';
 import { FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
 import { TACTICAL_HOTSPOTS, applyJitter, wgs84ToGcj02, calculateDistance } from './utils/geoutils';
@@ -197,6 +197,7 @@ export default function App() {
   // -----------------------------------------------------------------------
   const [activeTab, setActiveTab] = useState<NavTab>('radar');
   const [consoleTargetAsset, setConsoleTargetAsset] = useState<string | null>(null);
+  const [profilePanel, setProfilePanel] = useState<ProfileConsolePanel>('profile');
   // Active street patrol ambience ON by default so users never land on a dead-empty map
   const [drillMode, setDrillMode] = useState(true);
   const [prtsNotice, setPrtsNotice] = useState<{ text: string; tone: 'cyan' | 'gold' | 'emerald' | 'rose' } | null>(null);
@@ -212,7 +213,6 @@ export default function App() {
   // Modals
   // -----------------------------------------------------------------------
   const [selectedDoctor, setSelectedDoctor] = useState<DoctorProfile | null>(null);
-  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isFriendLinksModalOpen, setIsFriendLinksModalOpen] = useState(false);
@@ -953,9 +953,16 @@ export default function App() {
     [pushPresence, notify],
   );
 
+  const handleOpenProfileTab = useCallback(() => {
+    setConsoleTargetAsset(null);
+    setProfilePanel('profile');
+    setActiveTab('profile');
+  }, []);
+
   const handleInspectInConsole = useCallback((asset?: string) => {
     if (asset) setConsoleTargetAsset(asset);
-    setActiveTab('console');
+    setProfilePanel('dossier');
+    setActiveTab('profile');
   }, []);
 
   // Optional local patrol demo doctors when exploring solo
@@ -1018,7 +1025,7 @@ export default function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         myProfile={myProfile}
-        onOpenProfile={() => setIsProfileModalOpen(true)}
+        onOpenProfileTab={handleOpenProfileTab}
         onOpenSettings={() => setIsSettingsOpen(true)}
         beaconActive={beaconActive}
         unreadLogs={commsLogs.length}
@@ -1069,19 +1076,26 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'console' && (
+        {activeTab === 'profile' && (
           <Suspense
             fallback={
               <div className="flex-1 flex flex-col items-center justify-center bg-[#080c14] text-slate-300 text-xs gap-3">
                 <span className="w-6 h-6 rounded-full border-2 border-[#00e5ff] border-t-transparent animate-spin" />
-                <span>正在加载 3D 干员库...</span>
+                <span>正在加载个人名片与 3D 干员库...</span>
               </div>
             }
           >
             <OperatorConsoleView
-              currentAssistant={myProfile.assistant}
+              profile={myProfile}
               initialAsset={consoleTargetAsset}
+              initialPanel={profilePanel}
               onSelectAsAssistant={handleSelectAssistantFromConsole}
+              onSaveProfile={(updated) => {
+                setMyProfile(updated);
+                profileRef.current = updated;
+                notify('个人名片已保存', 'cyan');
+                setTimeout(() => pushPresence(), 50);
+              }}
             />
           </Suspense>
         )}
@@ -1089,10 +1103,12 @@ export default function App() {
         {activeTab === 'logs' && <CommsLogModal logs={commsLogs} onClearLogs={() => setCommsLogs([])} />}
       </main>
 
-      {/* Mobile 3-Tab Thumb-Zone Bottom Bar */}
+      {/* Mobile 3-Tab Thumb-Zone Bottom Bar (雷达 / 消息 / 我的) */}
       <PRTSMobileBottomNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        onOpenProfileTab={handleOpenProfileTab}
+        myProfile={myProfile}
         unreadLogs={commsLogs.length}
       />
 
@@ -1126,21 +1142,6 @@ export default function App() {
           onSendClue={(doc, clue) => handleSendClue(doc, clue)}
           onSendMessage={(doc, msg) => handleSendMessage(doc, msg)}
           onInspectInConsole={handleInspectInConsole}
-        />
-      )}
-
-      {isProfileModalOpen && (
-        <MyProfileModal
-          profile={myProfile}
-          onSave={(updated) => {
-            setMyProfile(updated);
-            profileRef.current = updated;
-            setIsProfileModalOpen(false);
-            notify('个人名片已更新', 'cyan');
-            setTimeout(() => pushPresence(), 50);
-          }}
-          onClose={() => setIsProfileModalOpen(false)}
-          onOpenConsole={handleInspectInConsole}
         />
       )}
 

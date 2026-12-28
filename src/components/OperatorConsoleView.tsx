@@ -3,12 +3,14 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Save,
   Search,
   Sparkles,
   UserCheck,
+  UserRound,
   X,
 } from 'lucide-react';
-import type { ConsoleModelRecord, ConsoleProfCode, Operator } from '../types';
+import type { ConsoleModelRecord, ConsoleProfCode, DoctorProfile, Operator, ServerRegion } from '../types';
 import {
   CHAPTER_STYLE,
   CONSOLE_BY_ASSET,
@@ -24,10 +26,14 @@ import { prtsAudio } from '../utils/audio';
 
 const Operator3DStage = lazy(() => import('./Operator3DStage'));
 
+export type ProfileConsolePanel = 'profile' | 'dossier';
+
 interface OperatorConsoleViewProps {
-  currentAssistant: Operator;
+  profile: DoctorProfile;
   initialAsset?: string | null;
+  initialPanel?: ProfileConsolePanel;
   onSelectAsAssistant: (op: Operator) => void;
+  onSaveProfile: (updated: DoctorProfile) => void;
 }
 
 const PROF_IDX = Object.fromEntries(PROF_ORDER.map((p, i) => [p, i]));
@@ -63,23 +69,45 @@ const ALL_RECORDS: IndexedRecord[] = [...CONSOLE_RECORDS]
 type QuickRarity = 'ALL' | 'ALTER' | 6 | 5 | 4;
 
 export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
-  currentAssistant,
+  profile,
   initialAsset,
+  initialPanel = 'profile',
   onSelectAsAssistant,
+  onSaveProfile,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedProf, setSelectedProf] = useState<ConsoleProfCode | 'ALL'>('ALL');
   const [selectedRarity, setSelectedRarity] = useState<QuickRarity>('ALL');
+  const [panel, setPanel] = useState<ProfileConsolePanel>(initialPanel);
+
+  // Editable Doctor Profile state (merged cleanly here — zero separate profile modal!)
+  const [name, setName] = useState(profile.name);
+  const [uid, setUid] = useState(profile.uid);
+  const [server, setServer] = useState<ServerRegion>(profile.server);
+  const [level, setLevel] = useState(profile.level);
+  const [motto, setMotto] = useState(profile.motto);
+
+  useEffect(() => {
+    setName(profile.name);
+    setUid(profile.uid);
+    setServer(profile.server);
+    setLevel(profile.level);
+    setMotto(profile.motto);
+  }, [profile.name, profile.uid, profile.server, profile.level, profile.motto]);
 
   const [selectedAsset, setSelectedAsset] = useState<string>(() => {
     if (initialAsset && CONSOLE_BY_ASSET.has(initialAsset)) return initialAsset;
-    if (currentAssistant.modelAsset && CONSOLE_BY_ASSET.has(currentAssistant.modelAsset)) {
-      return currentAssistant.modelAsset;
+    if (profile.assistant.modelAsset && CONSOLE_BY_ASSET.has(profile.assistant.modelAsset)) {
+      return profile.assistant.modelAsset;
     }
     return ALL_RECORDS[0]?.asset || '';
   });
 
   const railRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setPanel(initialPanel);
+  }, [initialPanel]);
 
   useEffect(() => {
     if (initialAsset && CONSOLE_BY_ASSET.has(initialAsset)) {
@@ -118,8 +146,15 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
 
   const isCurrentAssistant =
     !!activeRecord &&
-    (currentAssistant.modelAsset === activeRecord.asset ||
-      currentAssistant.cnName === activeRecord.name);
+    (profile.assistant.modelAsset === activeRecord.asset ||
+      profile.assistant.cnName === activeRecord.name);
+
+  const isProfileDirty =
+    name.trim() !== profile.name ||
+    uid.trim() !== profile.uid ||
+    server !== profile.server ||
+    level !== profile.level ||
+    motto !== profile.motto;
 
   // Keyboard left/right browsing
   useEffect(() => {
@@ -127,6 +162,7 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
         filtered.length <= 1
       ) {
         return;
@@ -168,21 +204,34 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
     onSelectAsAssistant(activeOperator);
   };
 
+  const handleProfileSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    prtsAudio.playPRTSBoot();
+    onSaveProfile({
+      ...profile,
+      name: name.trim() || profile.name,
+      uid: uid.trim() || profile.uid,
+      server,
+      level: Math.max(1, Math.min(120, Number(level) || profile.level)),
+      motto,
+      assistant: activeOperator ?? profile.assistant,
+    });
+  };
+
   const accent =
     (activeRecord ? CHAPTER_STYLE[activeRecord.chapter]?.accent : undefined) || '#00e5ff';
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#080c14] text-slate-100 overflow-hidden select-none">
-      {/* Top Minimal Filter Strip */}
+      {/* Top Minimal Filter Strip for 426 3D Operators */}
       <div className="shrink-0 px-3 md:px-6 py-2.5 bg-[#0b1019]/90 border-b border-white/[0.07] flex flex-col md:flex-row md:items-center gap-2.5">
-        {/* Search */}
         <div className="relative w-full md:w-64 shrink-0">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`搜索 ${ALL_RECORDS.length} 位 3D 干员...`}
+            placeholder={`搜索 ${ALL_RECORDS.length} 位 3D 助理干员...`}
             className="w-full bg-white/[0.04] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-full pl-8 pr-8 py-1.5 text-xs text-slate-100 placeholder-slate-500 outline-none transition-colors"
           />
           {query && (
@@ -197,7 +246,6 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
           )}
         </div>
 
-        {/* Profession & Rarity Chips */}
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none flex-1">
           <button
             type="button"
@@ -270,10 +318,10 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
         </div>
       </div>
 
-      {/* Main 3D Showcase Area */}
+      {/* Main Split Workspace: Live 3D Showcase + Unified Profile / Dossier Sidebar */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-        {/* 3D Stage */}
-        <div className="relative flex-1 min-h-[290px] sm:min-h-[360px] lg:min-h-0">
+        {/* Left: Live 3D Operator Stage */}
+        <div className="relative flex-1 min-h-[280px] sm:min-h-[340px] lg:min-h-0">
           {activeRecord ? (
             <Suspense
               fallback={
@@ -306,7 +354,21 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
             </div>
           )}
 
-          {/* Subtle Left / Right Carousel Chevrons */}
+          {/* Floating Selected Operator Nameplate on Top-Right of 3D Stage */}
+          {activeRecord && (
+            <div className="absolute top-3 right-3 pointer-events-none flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#0c111a]/75 border border-white/[0.1] backdrop-blur-md">
+              <span
+                className="text-[11px] font-bold"
+                style={{ color: RARITY_COLOR[activeRecord.rarity] || '#ffde00' }}
+              >
+                {activeRecord.rarity}★
+              </span>
+              <span className="text-xs font-semibold text-white">{activeRecord.name}</span>
+              <span className="text-[11px] text-slate-400">{activeRecord.profZh}</span>
+            </div>
+          )}
+
+          {/* Prev / Next Chevrons */}
           {filtered.length > 1 && (
             <>
               <button
@@ -329,114 +391,244 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
           )}
         </div>
 
-        {/* Clean Frosted Operator Dossier Card */}
-        {activeRecord && activeOperator && (
-          <aside className="w-full lg:w-[360px] shrink-0 bg-[#0b1019]/92 border-t lg:border-t-0 lg:border-l border-white/[0.07] p-5 flex flex-col justify-between gap-4">
-            <div className="space-y-4">
-              {/* Name, Rarity, Class */}
-              <div>
-                <div className="flex items-center gap-2 mb-1.5">
-                  <span
-                    className="text-xs font-bold tracking-wider"
-                    style={{ color: RARITY_COLOR[activeRecord.rarity] || '#ffde00' }}
-                  >
-                    {'★'.repeat(activeRecord.rarity)}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] bg-white/[0.06] text-slate-300 border border-white/[0.08]">
-                    {activeRecord.profZh}
-                  </span>
-                  {activeRecord.code && (
-                    <span className="text-[11px] text-slate-500 font-mono">{activeRecord.code}</span>
-                  )}
-                </div>
-                <h2 className="text-2xl font-bold text-white tracking-tight">
-                  {activeRecord.name}
-                </h2>
-                <div className="text-xs text-slate-400 mt-0.5 font-mono">
-                  {activeRecord.nameEn}
-                </div>
-              </div>
+        {/* Right: Unified Doctor Card + Operator Dossier Sidebar */}
+        <aside className="w-full lg:w-[376px] shrink-0 bg-[#0b1019]/92 border-t lg:border-t-0 lg:border-l border-white/[0.07] p-5 flex flex-col gap-4 lg:overflow-y-auto">
+          {/* Clean 2-Mode Switcher */}
+          <div className="grid grid-cols-2 p-1 rounded-full bg-white/[0.04] border border-white/[0.07] shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                setPanel('profile');
+              }}
+              className={`py-1.5 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                panel === 'profile'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <UserRound size={13} />
+              <span>我的名片</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                setPanel('dossier');
+              }}
+              className={`py-1.5 rounded-full text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                panel === 'dossier'
+                  ? 'bg-white/[0.12] text-white'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Sparkles size={13} />
+              <span>干员详情</span>
+            </button>
+          </div>
 
-              {/* Faction Tags */}
-              {activeRecord.factions.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {activeRecord.factions.slice(0, 4).map((f) => (
-                    <span
-                      key={f}
-                      className="px-2.5 py-0.5 rounded-full text-[11px] bg-white/[0.04] text-slate-300 border border-white/[0.07]"
+          {/* Always-Accessible Assistant Sync Button when browsing a new operator */}
+          {activeRecord && activeOperator && (
+            <button
+              type="button"
+              onClick={handleSetAssistant}
+              className={`w-full py-2.5 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.98] shrink-0 ${
+                isCurrentAssistant
+                  ? 'bg-emerald-500/14 text-emerald-300 border border-emerald-400/35'
+                  : 'bg-[#ffde00] hover:bg-[#ffe74c] text-slate-950 shadow-[0_8px_22px_rgba(255,222,0,0.2)]'
+              }`}
+            >
+              {isCurrentAssistant ? (
+                <>
+                  <Check size={15} />
+                  <span>当前地图助理 · {activeRecord.name}</span>
+                </>
+              ) : (
+                <>
+                  <UserCheck size={15} />
+                  <span>将「{activeRecord.name}」设为我的地图助理</span>
+                </>
+              )}
+            </button>
+          )}
+
+          {/* Panel A: Doctor Profile Card Form */}
+          {panel === 'profile' && (
+            <form onSubmit={handleProfileSubmit} className="space-y-3 flex-1 flex flex-col justify-between">
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">博士昵称</span>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      required
+                      className="w-full bg-white/[0.04] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-xl px-3 py-2 text-xs text-slate-100 outline-none"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">等级</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      value={level}
+                      onChange={(e) => setLevel(Number(e.target.value))}
+                      className="w-full bg-white/[0.04] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono outline-none"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">游戏 UID</span>
+                    <input
+                      type="text"
+                      value={uid}
+                      onChange={(e) => setUid(e.target.value)}
+                      required
+                      className="w-full bg-white/[0.04] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-xl px-3 py-2 text-xs text-slate-100 font-mono outline-none"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400">游戏区服</span>
+                    <select
+                      value={server}
+                      onChange={(e) => setServer(e.target.value as ServerRegion)}
+                      className="w-full bg-[#101724] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-xl px-2.5 py-2 text-xs text-slate-100 outline-none"
                     >
-                      {f}
-                    </span>
-                  ))}
+                      <option value="CN_OFFICIAL">官服</option>
+                      <option value="CN_BILIBILI">B服</option>
+                      <option value="GLOBAL">国际服</option>
+                      <option value="JP">日服</option>
+                      <option value="KR">韩服</option>
+                      <option value="TW">繁中服</option>
+                    </select>
+                  </label>
                 </div>
-              )}
 
-              {/* Operator Voice / Quote */}
-              <div
-                className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300 leading-relaxed"
-                style={{ borderLeftColor: accent, borderLeftWidth: 2 }}
-              >
-                {activeOperator.quote}
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-slate-400">个性签名（展示在雷达社交卡片中）</span>
+                  <input
+                    type="text"
+                    value={motto}
+                    onChange={(e) => setMotto(e.target.value)}
+                    placeholder="写一句给路过博士的话..."
+                    className="w-full bg-white/[0.04] border border-white/[0.08] focus:border-[#00e5ff]/50 rounded-xl px-3 py-2 text-xs text-slate-100 outline-none"
+                  />
+                </label>
               </div>
 
-              {/* Same-person Alter Forms */}
-              {relatedForms.length > 1 && (
-                <div className="space-y-2">
-                  <div className="text-[11px] text-slate-400 flex items-center gap-1">
-                    <Sparkles size={12} className="text-[#ffde00]" />
-                    <span>同干员其他形态</span>
+              <div className="space-y-2.5 pt-2">
+                <button
+                  type="submit"
+                  className={`w-full py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                    isProfileDirty
+                      ? 'bg-[#00e5ff] hover:bg-[#38ecff] text-slate-950 shadow-[0_8px_20px_rgba(0,229,255,0.22)]'
+                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-slate-200'
+                  }`}
+                >
+                  <Save size={14} />
+                  <span>{isProfileDirty ? '保存名片修改' : '保存名片'}</span>
+                </button>
+                <p className="text-[10px] text-center text-slate-500">
+                  在下方列表点击任意干员即可 3D 试看并切换助理 · 模型来源{' '}
+                  <a
+                    href="https://github.com/Douglath/arknights-character-console"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-slate-200 underline underline-offset-2"
+                  >
+                    Douglath (CC BY-NC 4.0)
+                  </a>
+                </p>
+              </div>
+            </form>
+          )}
+
+          {/* Panel B: Operator 3D Dossier & Alter Forms */}
+          {panel === 'dossier' && activeRecord && activeOperator && (
+            <div className="space-y-4 flex-1 flex flex-col justify-between">
+              <div className="space-y-3.5">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span
+                      className="text-xs font-bold tracking-wider"
+                      style={{ color: RARITY_COLOR[activeRecord.rarity] || '#ffde00' }}
+                    >
+                      {'★'.repeat(activeRecord.rarity)}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-[11px] bg-white/[0.06] text-slate-300 border border-white/[0.08]">
+                      {activeRecord.profZh}
+                    </span>
+                    {activeRecord.code && (
+                      <span className="text-[11px] text-slate-500 font-mono">{activeRecord.code}</span>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {relatedForms.map((rel) => {
-                      const active = rel.asset === activeRecord.asset;
-                      return (
-                        <button
-                          key={rel.asset}
-                          type="button"
-                          onClick={() => {
-                            prtsAudio.playClick();
-                            setSelectedAsset(rel.asset);
-                          }}
-                          className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
-                            active
-                              ? 'bg-[#ffde00]/18 text-[#ffde00] border-[#ffde00]/45 font-medium'
-                              : 'bg-white/[0.04] text-slate-300 border-white/[0.08] hover:border-white/20'
-                          }`}
-                        >
-                          {rel.name}
-                        </button>
-                      );
-                    })}
+                  <h2 className="text-xl font-bold text-white tracking-tight">
+                    {activeRecord.name}
+                  </h2>
+                  <div className="text-xs text-slate-400 mt-0.5 font-mono">
+                    {activeRecord.nameEn}
                   </div>
                 </div>
-              )}
-            </div>
 
-            {/* Single Prominent Social CTA + Subtle Attribution */}
-            <div className="space-y-3 pt-2">
-              <button
-                type="button"
-                onClick={handleSetAssistant}
-                className={`w-full py-3 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 transition-all active:scale-[0.98] ${
-                  isCurrentAssistant
-                    ? 'bg-emerald-500/18 text-emerald-300 border border-emerald-400/40'
-                    : 'bg-[#ffde00] hover:bg-[#ffe74c] text-slate-950 shadow-[0_8px_24px_rgba(255,222,0,0.22)]'
-                }`}
-              >
-                {isCurrentAssistant ? (
-                  <>
-                    <Check size={16} />
-                    <span>当前已是我的地图助理</span>
-                  </>
-                ) : (
-                  <>
-                    <UserCheck size={16} />
-                    <span>设为我的地图助理</span>
-                  </>
+                {activeRecord.factions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeRecord.factions.slice(0, 4).map((f) => (
+                      <span
+                        key={f}
+                        className="px-2.5 py-0.5 rounded-full text-[11px] bg-white/[0.04] text-slate-300 border border-white/[0.07]"
+                      >
+                        {f}
+                      </span>
+                    ))}
+                  </div>
                 )}
-              </button>
 
-              <p className="text-[10px] text-center text-slate-500">
+                <div
+                  className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-xs text-slate-300 leading-relaxed"
+                  style={{ borderLeftColor: accent, borderLeftWidth: 2 }}
+                >
+                  {activeOperator.quote}
+                </div>
+
+                {relatedForms.length > 1 && (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <Sparkles size={12} className="text-[#ffde00]" />
+                      <span>同干员其他形态</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {relatedForms.map((rel) => {
+                        const active = rel.asset === activeRecord.asset;
+                        return (
+                          <button
+                            key={rel.asset}
+                            type="button"
+                            onClick={() => {
+                              prtsAudio.playClick();
+                              setSelectedAsset(rel.asset);
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-xs border transition-colors ${
+                              active
+                                ? 'bg-[#ffde00]/18 text-[#ffde00] border-[#ffde00]/45 font-medium'
+                                : 'bg-white/[0.04] text-slate-300 border-white/[0.08] hover:border-white/20'
+                            }`}
+                          >
+                            {rel.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[10px] text-center text-slate-500 pt-2">
                 3D 模型来源{' '}
                 <a
                   href="https://github.com/Douglath/arknights-character-console"
@@ -449,8 +641,8 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
                 (CC BY-NC 4.0)
               </p>
             </div>
-          </aside>
-        )}
+          )}
+        </aside>
       </div>
 
       {/* Bottom Clean Scrollable Portrait Rail */}
@@ -461,7 +653,7 @@ export const OperatorConsoleView: React.FC<OperatorConsoleViewProps> = ({
         >
           {filtered.slice(0, 120).map((rec) => {
             const isSelected = activeRecord?.asset === rec.asset;
-            const isMine = currentAssistant.modelAsset === rec.asset;
+            const isMine = profile.assistant.modelAsset === rec.asset;
             const rarityColor = RARITY_COLOR[rec.rarity] || '#94a3b8';
             return (
               <button
