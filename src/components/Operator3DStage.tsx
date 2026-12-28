@@ -1,13 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  Bone,
-  Box,
   Cpu,
   Footprints,
   Pause,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import type { ConsoleModelRecord, Operator, StageDisplayMode, StageMotionMode } from '../types';
 import {
@@ -37,7 +34,6 @@ export interface Operator3DStageProps {
   onMotionChange?: (m: StageMotionMode) => void;
   /** External display mode control (optional) */
   displayMode?: StageDisplayMode;
-  onDisplayModeChange?: (d: StageDisplayMode) => void;
   /** Increment this counter to trigger a 2.8s celebratory run/rig burst + radar pulse */
   pulseTrigger?: number;
   /** Show inline HUD control bar */
@@ -56,7 +52,6 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
   motion: controlledMotion,
   onMotionChange,
   displayMode: controlledDisplayMode,
-  onDisplayModeChange,
   pulseTrigger = 0,
   showControls = true,
   wideTargetOffsetX = 0,
@@ -81,15 +76,13 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
   wideOffsetRef.current = wideTargetOffsetX;
 
   const [internalMotion, setInternalMotion] = useState<StageMotionMode>('idle');
-  const [internalDisplay, setInternalDisplay] = useState<StageDisplayMode>('standard');
-  const [showBones, setShowBones] = useState(false);
   const [autoRotate, setAutoRotate] = useState(true);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [info, setInfo] = useState<ActorMotionInfo | null>(null);
 
   const motion = controlledMotion ?? internalMotion;
-  const displayMode = controlledDisplayMode ?? internalDisplay;
+  const displayMode: StageDisplayMode = controlledDisplayMode ?? 'standard';
 
   const motionRef = useRef(motion);
   motionRef.current = motion;
@@ -99,11 +92,6 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
   const setMotionValue = (m: StageMotionMode) => {
     if (onMotionChange) onMotionChange(m);
     else setInternalMotion(m);
-  };
-
-  const setDisplayValue = (d: StageDisplayMode) => {
-    if (onDisplayModeChange) onDisplayModeChange(d);
-    else setInternalDisplay(d);
   };
 
   useEffect(() => {
@@ -301,11 +289,6 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
     stageRef.current?.setDisplayMode(displayMode);
   }, [displayMode]);
 
-  // Sync skeleton toggle
-  useEffect(() => {
-    stageRef.current?.showSkeleton(showBones);
-  }, [showBones]);
-
   // Sync rim/floor accent color
   useEffect(() => {
     stageRef.current?.setRimColor(resolvedAccent);
@@ -370,16 +353,15 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
 
   return (
     <div
-      className={`relative overflow-hidden bg-[radial-gradient(ellipse_at_50%_40%,#111c2d_0%,#090e17_60%,#05070c_100%)] select-none ${className}`}
+      className={`relative overflow-hidden bg-[radial-gradient(ellipse_at_50%_42%,#131e30_0%,#0a0f18_62%,#070a11_100%)] select-none ${className}`}
     >
-      {/* Subtle tactical grid & accent glow */}
+      {/* Subtle studio accent glow */}
       <div
-        className="absolute inset-0 pointer-events-none opacity-35"
+        className="absolute inset-0 pointer-events-none opacity-30"
         style={{
-          background: `radial-gradient(circle at 50% 62%, ${resolvedAccent}26, transparent 64%)`,
+          background: `radial-gradient(circle at 50% 64%, ${resolvedAccent}26, transparent 62%)`,
         }}
       />
-      <div className="absolute inset-0 prts-scanlines pointer-events-none opacity-60" />
 
       {/* Live WebGL Canvas */}
       <canvas
@@ -396,147 +378,93 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
             <img
               src={portraitUrl}
               alt={record.name}
-              className="h-36 sm:h-44 object-contain drop-shadow-[0_0_20px_rgba(0,229,255,0.35)] opacity-90"
+              className="h-36 sm:h-44 object-contain drop-shadow-[0_10px_28px_rgba(0,0,0,0.55)] opacity-90"
             />
             {loading && (
               <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 flex flex-col items-center">
-                <div className="px-2.5 py-1 rounded bg-[#080d16]/90 border border-[#00e5ff]/50 text-[10px] font-mono text-[#00e5ff] flex items-center gap-1.5 shadow-lg">
-                  <Cpu size={12} className="animate-spin" />
-                  <span>PRTS 3D 模型重构中...</span>
+                <div className="px-3 py-1 rounded-full bg-[#0c111a]/88 border border-white/[0.12] backdrop-blur-md text-[11px] text-slate-200 flex items-center gap-1.5 shadow-lg">
+                  <Cpu size={12} className="animate-spin text-[#00e5ff]" />
+                  <span>加载 3D 模型...</span>
                 </div>
               </div>
             )}
           </div>
           {loadError && (
-            <div className="mt-2 px-2.5 py-1 rounded bg-amber-950/80 border border-amber-500/40 text-[10px] font-mono text-amber-200 text-center">
+            <div className="mt-2 px-3 py-1 rounded-full bg-amber-950/80 border border-amber-500/30 text-[10px] text-amber-200 text-center">
               {loadError}
             </div>
           )}
         </div>
       )}
 
-      {/* Top-left subtle 3D Hologram Telemetry Badge */}
-      <div className="absolute top-2.5 left-2.5 pointer-events-none flex items-center gap-1.5">
-        <span
-          className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold tracking-wider border backdrop-blur-sm flex items-center gap-1"
-          style={{
-            backgroundColor: 'rgba(8, 13, 22, 0.72)',
-            borderColor: `${resolvedAccent}66`,
-            color: resolvedAccent,
-          }}
-        >
-          <Box size={10} />
-          3D HOLO
-        </span>
-        {record.alt && (
-          <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-400/50 backdrop-blur-sm">
-            异格 ALTER
+      {/* Subtle Alter pill only when applicable */}
+      {record.alt && (
+        <div className="absolute top-3 left-3 pointer-events-none">
+          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#ffde00]/16 text-[#ffde00] border border-[#ffde00]/35 backdrop-blur-md">
+            异格
           </span>
-        )}
-      </div>
-
-      {/* Bottom-left drag hint (cinema or compact top-right when controls docked at bottom) */}
-      {!loading && !loadError && variant !== 'cinema' && (
-        <div className="absolute top-2.5 right-2.5 pointer-events-none text-[9px] font-mono text-slate-400/85 bg-[#080d16]/70 px-1.5 py-0.5 rounded border border-slate-800/80">
-          拖拽 360° · 滚轮缩放
         </div>
       )}
 
-      {/* HUD Controls: bottom-center dock on mobile/compact modals, top-right on desktop cinema */}
+      {/* Minimal Floating Motion Pill */}
       {showControls && (
-        <div
-          className={`absolute z-10 flex flex-wrap gap-1 ${
-            variant === 'cinema'
-              ? 'bottom-2 left-2 right-2 justify-center md:top-2.5 md:bottom-auto md:left-auto md:right-2.5 md:justify-end'
-              : 'bottom-2 left-2 right-2 justify-center'
-          }`}
-        >
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 p-1 rounded-full bg-[#0c111a]/78 border border-white/[0.1] backdrop-blur-xl shadow-lg whitespace-nowrap">
           <button
             type="button"
             onClick={() => {
               prtsAudio.playClick();
               setMotionValue('idle');
             }}
-            className={`px-2 py-1 rounded text-[10px] font-mono border backdrop-blur-sm transition-all flex items-center gap-1 ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
               motion === 'idle'
-                ? 'bg-[#00e5ff] text-slate-950 border-[#00e5ff] font-bold'
-                : 'bg-[#080d16]/75 text-slate-300 border-slate-700 hover:border-[#00e5ff]/60'
+                ? 'bg-white/[0.15] text-white'
+                : 'text-slate-400 hover:text-slate-200'
             }`}
-            title="待机动作 (Idle)"
+            title="待机"
           >
-            <Pause size={10} />
+            <Pause size={11} className="shrink-0" />
             <span>待机</span>
           </button>
 
-          <button
-            type="button"
-            disabled={!info?.run}
-            onClick={() => {
-              prtsAudio.playClick();
-              setMotionValue('run');
-            }}
-            className={`px-2 py-1 rounded text-[10px] font-mono border backdrop-blur-sm transition-all flex items-center gap-1 disabled:opacity-35 disabled:cursor-not-allowed ${
-              motion === 'run'
-                ? 'bg-[#00e5ff] text-slate-950 border-[#00e5ff] font-bold'
-                : 'bg-[#080d16]/75 text-slate-300 border-slate-700 hover:border-[#00e5ff]/60'
-            }`}
-            title={info?.run ? `跑动 (${info.run})` : '该模型不支持跑动'}
-          >
-            <Footprints size={10} />
-            <span>跑动</span>
-          </button>
+          {info?.run && (
+            <button
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                setMotionValue('run');
+              }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                motion === 'run'
+                  ? 'bg-[#00e5ff]/20 text-[#00e5ff]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="跑动"
+            >
+              <Footprints size={11} className="shrink-0" />
+              <span>跑动</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            disabled={!info?.rig}
-            onClick={() => {
-              prtsAudio.playClick();
-              setMotionValue('rig');
-            }}
-            className={`px-2 py-1 rounded text-[10px] font-mono border backdrop-blur-sm transition-all flex items-center gap-1 disabled:opacity-35 disabled:cursor-not-allowed ${
-              motion === 'rig'
-                ? 'bg-[#ffde00] text-slate-950 border-[#ffde00] font-bold'
-                : 'bg-[#080d16]/75 text-slate-300 border-slate-700 hover:border-[#ffde00]/60'
-            }`}
-            title={info?.rig ? '测试动作 (Rig_Test)' : '无内置 Rig_Test 动作'}
-          >
-            <Activity size={10} />
-            <span>动作</span>
-          </button>
+          {info?.rig && (
+            <button
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                setMotionValue('rig');
+              }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                motion === 'rig'
+                  ? 'bg-[#ffde00]/20 text-[#ffde00]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+              title="动作展示"
+            >
+              <Activity size={11} className="shrink-0" />
+              <span>动作</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => {
-              prtsAudio.playClick();
-              setDisplayValue(displayMode === 'hologram' ? 'standard' : 'hologram');
-            }}
-            className={`px-2 py-1 rounded text-[10px] font-mono border backdrop-blur-sm transition-all flex items-center gap-1 ${
-              displayMode === 'hologram'
-                ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold shadow-[0_0_10px_rgba(0,229,255,0.5)]'
-                : 'bg-[#080d16]/75 text-cyan-300 border-cyan-800/70 hover:border-cyan-400'
-            }`}
-            title="切换 PRTS 全息扫描投影模式"
-          >
-            <Sparkles size={10} />
-            <span>全息</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              prtsAudio.playClick();
-              setShowBones((b) => !b);
-            }}
-            className={`px-2 py-1 rounded text-[10px] font-mono border backdrop-blur-sm transition-all flex items-center gap-1 ${
-              showBones
-                ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
-                : 'bg-[#080d16]/75 text-slate-300 border-slate-700 hover:border-amber-400/60'
-            }`}
-            title="显示骨骼与关节点"
-          >
-            <Bone size={10} />
-            <span>骨骼</span>
-          </button>
+          <span className="w-px h-3.5 bg-white/[0.1] mx-0.5 shrink-0" />
 
           <button
             type="button"
@@ -549,10 +477,11 @@ export const Operator3DStage: React.FC<Operator3DStageProps> = ({
                 stageRef.current.orbit.zoom = 1;
               }
             }}
-            className="p-1 rounded text-[10px] font-mono border backdrop-blur-sm bg-[#080d16]/75 text-slate-300 border-slate-700 hover:border-[#00e5ff]/60"
-            title={autoRotate ? '暂停自动旋转并重置视角' : '恢复自动旋转并重置视角'}
+            className="w-6 h-6 rounded-full text-slate-400 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors shrink-0"
+            title={autoRotate ? '暂停旋转并重置视角' : '恢复旋转并重置视角'}
+            aria-label="重置视角"
           >
-            <RotateCcw size={11} />
+            <RotateCcw size={12} />
           </button>
         </div>
       )}

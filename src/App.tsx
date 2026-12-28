@@ -1,14 +1,14 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { PRTSNavbar, PRTSMobileBottomNav, type NavTab } from './components/PRTSNavbar';
 import { RadarView } from './components/RadarView';
-import { DoctorListView } from './components/DoctorListView';
+import { SettingsDrawer } from './components/SettingsDrawer';
 import { CommsLogModal } from './components/CommsLogModal';
 import { DoctorDetailModal } from './components/DoctorDetailModal';
 import { MyProfileModal } from './components/MyProfileModal';
 import { PrivacyPolicyModal } from './components/PrivacyPolicyModal';
 import { FriendLinksModal } from './components/FriendLinksModal';
 import { DoctorProfile, Operator, RadarFilter, TacticalInteraction } from './types';
-import { CONSOLE_SUMMARY, FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
+import { FUSED_OPERATORS, createTacticalDrillDoctors } from './data/consoleCatalog';
 import { TACTICAL_HOTSPOTS, applyJitter, wgs84ToGcj02, calculateDistance } from './utils/geoutils';
 import { getRadarCellSignature } from '@/shared/radarSpatial';
 import { prtsAudio } from './utils/audio';
@@ -213,6 +213,7 @@ export default function App() {
   // -----------------------------------------------------------------------
   const [selectedDoctor, setSelectedDoctor] = useState<DoctorProfile | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isFriendLinksModalOpen, setIsFriendLinksModalOpen] = useState(false);
 
@@ -817,16 +818,6 @@ export default function App() {
     prtsAudio.playClick();
   };
 
-  const handleSetBeaconBroadcastRadius = (radiusKm: number) => {
-    setMyProfile((prev) => ({ ...prev, beaconBroadcastRadiusKm: Math.max(0.1, Math.min(100, radiusKm)) }));
-    prtsAudio.playClick();
-  };
-
-  const handleSetBroadcastVisibility = (vis: 'all' | 'radius') => {
-    setMyProfile((prev) => ({ ...prev, broadcastVisibility: vis }));
-    prtsAudio.playClick();
-  };
-
   // -----------------------------------------------------------------------
   // Persistent beacon (常驻信标) — stay discoverable even when offline.
   // -----------------------------------------------------------------------
@@ -838,11 +829,13 @@ export default function App() {
       setBeaconActive(true);
       await refreshBeacons(p.lat, p.lng);
       prtsAudio.playRadarPing();
+      notify('常驻信标已部署（有效 24 小时）', 'gold');
       return true;
     } catch {
+      notify('信标部署失败，请检查网络连接', 'rose');
       return false;
     }
-  }, [refreshBeacons]);
+  }, [refreshBeacons, notify]);
 
   const handleRemoveBeacon = useCallback(async () => {
     const p = profileRef.current;
@@ -851,19 +844,12 @@ export default function App() {
       beaconsRef.current.delete(p.id);
       setBeaconActive(false);
       recomputeNearbyFromPresence();
+      notify('已撤收常驻信标', 'cyan');
       return true;
     } catch {
       return false;
     }
-  }, [recomputeNearbyFromPresence]);
-
-  /** Quick toggle used by the navbar: deploy (at current location) or retract. */
-  const handleToggleBeacon = useCallback(async () => {
-    if (beaconActive) {
-      return handleRemoveBeacon();
-    }
-    return handlePlaceBeacon('');
-  }, [beaconActive, handlePlaceBeacon, handleRemoveBeacon]);
+  }, [recomputeNearbyFromPresence, notify]);
 
   // -----------------------------------------------------------------------
   // Interactions — local log + fire-and-forget API call
@@ -891,7 +877,7 @@ export default function App() {
           : d,
       ),
     );
-        const msg = `向 ${doc.name} 投递了一瓶【应急理智顶剂】(+10 Sanity)，对方理智已补给！`;
+    const msg = `向 ${doc.name} 投递了一瓶【应急理智顶剂】(+10 理智)`;
     addLog('SANITY', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -902,11 +888,12 @@ export default function App() {
       toDoctorId: doc.id,
       message: msg,
     });
+    notify(`⚡ 已向 ${doc.name} 赠送理智 (+10)`, 'gold');
   };
 
   const handleSendInvite = (doc: DoctorProfile, drillType: string = '危机合约演练') => {
     const code = `PRTS-${Math.floor(1000 + Math.random() * 9000)}-EX`;
-        const msg = `已向 ${doc.name} 发起【${drillType}】组队邀请！演练作战识别码：${code}`;
+    const msg = `已向 ${doc.name} 发起【${drillType}】组队邀请，暗号：${code}`;
     addLog('INVITE', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -917,11 +904,11 @@ export default function App() {
       toDoctorId: doc.id,
       message: msg,
     });
-    notify(`⚔️ 作战邀请已发送至 ${doc.name}！暗号：${code}`, 'gold');
+    notify(`⚔️ 邀请已发送至 ${doc.name} · 暗号 ${code}`, 'gold');
   };
 
   const handleSendClue = (doc: DoctorProfile, clueNum: number) => {
-    const msg = `已将【线索 ${clueNum}】投递至 ${doc.name} 的罗德岛会客室！`;
+    const msg = `已将【线索 ${clueNum}】投递至 ${doc.name} 的会客室`;
     addLog('CLUE', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -932,11 +919,11 @@ export default function App() {
       toDoctorId: doc.id,
       message: msg,
     });
-    notify(`📜 线索 ${clueNum} 已成功投递至 ${doc.name}！`, 'cyan');
+    notify(`📜 线索 ${clueNum} 已发送至 ${doc.name}`, 'cyan');
   };
 
   const handleSendMessage = (doc: DoctorProfile, msg: string) => {
-    const logMsg = `战术密话 ➔ ${doc.name}：“${msg}”`;
+    const logMsg = `密话 ➔ ${doc.name}：“${msg}”`;
     addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, logMsg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -947,19 +934,8 @@ export default function App() {
       toDoctorId: doc.id,
       message: logMsg,
     });
-    notify(`📡 加密密话已发送至 ${doc.name}`, 'emerald');
+    notify(`💬 消息已发送至 ${doc.name}`, 'emerald');
   };
-
-  const handleGainSanity = useCallback((amount: number, reason: string) => {
-    setMyProfile((p) => ({
-      ...p,
-      sanity: {
-        ...p.sanity,
-        current: Math.min(p.sanity.max, p.sanity.current + amount),
-      },
-    }));
-    addLog('SANITY', profileRef.current.name, profileRef.current.assistant.cnName, profileRef.current.id, `${reason}（+${amount} 理智）`);
-  }, []);
 
   // -----------------------------------------------------------------------
   // 3D Console <-> Radar Sync Helpers
@@ -971,9 +947,10 @@ export default function App() {
         profileRef.current = next;
         return next;
       });
+      notify(`✨ 已将「${op.cnName}」设为我的助理`, 'gold');
       setTimeout(() => pushPresence(), 50);
     },
-    [pushPresence],
+    [pushPresence, notify],
   );
 
   const handleInspectInConsole = useCallback((asset?: string) => {
@@ -981,7 +958,7 @@ export default function App() {
     setActiveTab('console');
   }, []);
 
-  // Optional local tactical drill targets (演习模拟信号) for offline / solo preview
+  // Optional local patrol demo doctors when exploring solo
   const drillDoctors = useMemo(() => {
     if (!drillMode) return [];
     const baseLat = Number.isFinite(myProfile.lat) ? myProfile.lat : TACTICAL_HOTSPOTS[0].lat;
@@ -1009,26 +986,22 @@ export default function App() {
   // -----------------------------------------------------------------------
   if (isBooting) {
     return (
-      <div className="w-screen h-dvh bg-[#080a0e] flex flex-col items-center justify-center text-[#00e5ff] font-mono p-6 select-none prts-hex-grid">
+      <div className="w-screen h-dvh bg-[#080c14] flex flex-col items-center justify-center p-6 select-none">
         <div className="relative mb-6">
-          <div className="w-20 h-20 rounded-full border-2 border-[#00e5ff] flex items-center justify-center shadow-[0_0_30px_rgba(0,229,255,0.5)]">
-            <span className="w-8 h-8 rounded-full border border-[#00e5ff] animate-ping"></span>
-            <span className="w-4 h-4 rounded-full bg-[#ffde00] absolute"></span>
+          <div className="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/[0.1] flex items-center justify-center shadow-[0_0_40px_rgba(0,229,255,0.2)]">
+            <span className="w-6 h-6 rounded-full border border-[#00e5ff]/60 animate-ping absolute" />
+            <span className="w-3 h-3 rounded-full bg-[#00e5ff]" />
           </div>
         </div>
-        <h1 className="text-xl md:text-2xl font-bold tracking-widest text-white mb-2 text-center">
-          PRTS TACTICAL RADAR × HOLOGRAPH CONSOLE
-        </h1>
-        <p className="text-xs text-slate-400 mb-6 tracking-widest">
-          RHODES ISLAND // 神经拟态信标雷达 × 3D 全息干员档案终端 v4.0
-        </p>
-        <div className="w-64 max-w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-[#00e5ff]/30 mb-3">
-          <div className="h-full bg-gradient-to-r from-[#00e5ff] to-[#ffde00] transition-all duration-300" style={{ width: `${bootProgress}%` }}></div>
+        <h1 className="text-lg font-semibold tracking-wider text-white mb-1">PRTS 方舟雷达</h1>
+        <p className="text-xs text-slate-400 mb-5">正在连接罗德岛社交雷达终端...</p>
+        <div className="w-52 max-w-full h-1 bg-white/[0.08] rounded-full overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-[#00e5ff] to-[#ffde00] transition-all duration-300"
+            style={{ width: `${bootProgress}%` }}
+          />
         </div>
-        <div className="text-[11px] text-[#00e5ff] tracking-wider animate-pulse flex items-center gap-2">
-          <span>{bootLog}</span>
-          <span className="text-[#ffde00] font-bold">{bootProgress}%</span>
-        </div>
+        <span className="mt-2.5 text-[11px] text-slate-500 font-mono">{bootLog}</span>
       </div>
     );
   }
@@ -1037,38 +1010,36 @@ export default function App() {
   // Main app
   // -----------------------------------------------------------------------
   return (
-    <div className="h-screen overflow-hidden bg-[#080a0e] text-slate-100 flex flex-col font-mono select-none" style={{ height: '100dvh' }}>
+    <div
+      className="h-screen overflow-hidden bg-[#080c14] text-slate-100 flex flex-col select-none"
+      style={{ height: '100dvh' }}
+    >
       <PRTSNavbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         myProfile={myProfile}
         onOpenProfile={() => setIsProfileModalOpen(true)}
-        onRelocate={handleUseRealGPS}
-        onToggleCamouflage={handleToggleCamouflage}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         beaconActive={beaconActive}
-        onToggleBeacon={handleToggleBeacon}
-        nearbyCount={filteredDoctors.length}
-        locationName={locationName}
-        onOpenFriendLinks={() => setIsFriendLinksModalOpen(true)}
-        consoleModelCount={CONSOLE_SUMMARY.models}
+        unreadLogs={commsLogs.length}
       />
 
       <main className="flex-1 w-full relative overflow-hidden flex flex-col">
-        {/* Global Non-Blocking PRTS Tactical Notice Banner (replaces browser alert()) */}
+        {/* Global Non-Blocking Toast Notice */}
         {prtsNotice && (
           <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[650] max-w-[calc(100vw-2rem)] pointer-events-none animate-in fade-in slide-in-from-top-2">
             <div
-              className={`px-4 py-2 rounded-lg border backdrop-blur-xl shadow-2xl text-xs font-mono font-bold flex items-center gap-2 ${
+              className={`px-4 py-2 rounded-full border backdrop-blur-xl shadow-2xl text-xs font-medium flex items-center gap-2 ${
                 prtsNotice.tone === 'gold'
-                  ? 'bg-[#1a1506]/95 border-[#ffde00]/75 text-[#ffde00] shadow-[0_0_24px_rgba(255,222,0,0.28)]'
+                  ? 'bg-[#171308]/92 border-[#ffde00]/45 text-[#ffde00]'
                   : prtsNotice.tone === 'emerald'
-                  ? 'bg-[#061812]/95 border-emerald-400/75 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.28)]'
+                  ? 'bg-[#081711]/92 border-emerald-400/45 text-emerald-300'
                   : prtsNotice.tone === 'rose'
-                  ? 'bg-[#1b080d]/95 border-rose-400/75 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
-                  : 'bg-[#081524]/95 border-[#00e5ff]/75 text-[#00e5ff] shadow-[0_0_24px_rgba(0,229,255,0.28)]'
+                  ? 'bg-[#1a0a0e]/92 border-rose-400/45 text-rose-300'
+                  : 'bg-[#0b1320]/92 border-[#00e5ff]/45 text-[#00e5ff]'
               }`}
             >
-              <span className="w-2 h-2 rounded-full bg-current animate-ping shrink-0" />
+              <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0" />
               <span>{prtsNotice.text}</span>
             </div>
           </div>
@@ -1078,15 +1049,10 @@ export default function App() {
           <RadarView
             myProfile={myProfile}
             nearbyDoctors={filteredDoctors}
-            locationName={locationName}
             onSelectDoctor={(doc) => setSelectedDoctor(doc)}
             onSendSanity={handleSendSanity}
-            onSendInvite={(doc) => handleSendInvite(doc)}
-            onExchangeClue={(doc) => handleSendClue(doc, 7)}
-            onGainSanity={handleGainSanity}
-            onNotify={notify}
             onSendGreet={(doc, msg) => {
-              addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, `地图互动 ➔ ${doc.name}：${msg}`);
+              addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, `向 ${doc.name} 打招呼：${msg}`);
               lastInteractAtRef.current = Date.now();
               radarApi.interact({
                 type: 'PING',
@@ -1097,44 +1063,18 @@ export default function App() {
                 message: msg,
               });
             }}
-            onSyncWalkedPosition={(lat, lng) => {
-              const jitter = applyJitter(lat, lng, myProfile.offsetRadiusMeters || 300);
-              setMyProfile((prev) => {
-                const next = { ...prev, lat, lng, jitterLat: jitter.lat, jitterLng: jitter.lng };
-                profileRef.current = next;
-                return next;
-              });
-              setLocationName(`3D 巡逻信标 [${lat.toFixed(4)}, ${lng.toFixed(4)}]`);
-              setTimeout(() => pushPresence(lat, lng), 30);
-            }}
             onRefreshScan={() => handleManualRefresh()}
             filter={filter}
-            setFilter={setFilter}
-            isScanning={isScanning}
             isLocating={isLocating}
-            onToggleLocationOffset={handleToggleCamouflage}
-            onRegenerateOffset={handleRegenerateOffset}
-            onSetOffsetRadius={handleSetOffsetRadius}
-            onSetBeaconBroadcastRadius={handleSetBeaconBroadcastRadius}
-            onSetBroadcastVisibility={handleSetBroadcastVisibility}
-            drillMode={drillMode}
-            onToggleDrillMode={() => setDrillMode((v) => !v)}
           />
         )}
-        {activeTab === 'list' && (
-          <DoctorListView
-            doctors={filteredDoctors}
-            onSelectDoctor={(doc) => setSelectedDoctor(doc)}
-            onSendSanity={handleSendSanity}
-            onSendInvite={(doc) => handleSendInvite(doc)}
-          />
-        )}
+
         {activeTab === 'console' && (
           <Suspense
             fallback={
-              <div className="flex-1 flex flex-col items-center justify-center bg-[#070a0f] text-[#00e5ff] text-xs gap-2 font-mono">
+              <div className="flex-1 flex flex-col items-center justify-center bg-[#080c14] text-slate-300 text-xs gap-3">
                 <span className="w-6 h-6 rounded-full border-2 border-[#00e5ff] border-t-transparent animate-spin" />
-                <span>正在加载 PRTS 3D 全息干员控制台 (426 尊模型)...</span>
+                <span>正在加载 3D 干员库...</span>
               </div>
             }
           >
@@ -1145,16 +1085,36 @@ export default function App() {
             />
           </Suspense>
         )}
+
         {activeTab === 'logs' && <CommsLogModal logs={commsLogs} onClearLogs={() => setCommsLogs([])} />}
       </main>
 
-      {/* Native Mobile Thumb-Zone Bottom Tab Bar */}
+      {/* Mobile 3-Tab Thumb-Zone Bottom Bar */}
       <PRTSMobileBottomNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        nearbyCount={filteredDoctors.length}
-        consoleModelCount={CONSOLE_SUMMARY.models}
         unreadLogs={commsLogs.length}
+      />
+
+      {/* Unified Settings & Privacy Slide-Over Drawer */}
+      <SettingsDrawer
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        myProfile={myProfile}
+        locationName={locationName}
+        onRelocate={handleUseRealGPS}
+        onToggleCamouflage={handleToggleCamouflage}
+        onSetOffsetRadius={handleSetOffsetRadius}
+        onRegenerateOffset={handleRegenerateOffset}
+        filter={filter}
+        setFilter={setFilter}
+        beaconActive={beaconActive}
+        onPlaceBeacon={handlePlaceBeacon}
+        onRemoveBeacon={handleRemoveBeacon}
+        drillMode={drillMode}
+        onToggleDrillMode={() => setDrillMode((v) => !v)}
+        onOpenFriendLinks={() => setIsFriendLinksModalOpen(true)}
+        onOpenPrivacy={() => setIsPrivacyOpen(true)}
       />
 
       {selectedDoctor && (
@@ -1176,12 +1136,10 @@ export default function App() {
             setMyProfile(updated);
             profileRef.current = updated;
             setIsProfileModalOpen(false);
+            notify('个人名片已更新', 'cyan');
             setTimeout(() => pushPresence(), 50);
           }}
           onClose={() => setIsProfileModalOpen(false)}
-          hasBeacon={beaconActive}
-          onPlaceBeacon={handlePlaceBeacon}
-          onRemoveBeacon={handleRemoveBeacon}
           onOpenConsole={handleInspectInConsole}
         />
       )}
@@ -1190,38 +1148,6 @@ export default function App() {
       {isFriendLinksModalOpen && (
         <FriendLinksModal isOpen={isFriendLinksModalOpen} onClose={() => setIsFriendLinksModalOpen(false)} />
       )}
-
-      <footer className="hidden md:flex w-full border-t border-slate-800/80 bg-[#0a0e13]/95 px-3 py-1.5 flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[10px] text-slate-500 font-mono">
-        <span>PRTS 方舟雷达 × 全息干员库 · 非商业同人项目</span>
-        <a
-          href="https://github.com/Douglath/arknights-character-console"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-slate-400 hover:text-[#ffde00] underline underline-offset-2 transition-colors"
-        >
-          3D模型: Douglath (CC BY-NC 4.0)
-        </a>
-        <button
-          onClick={() => setIsFriendLinksModalOpen(true)}
-          className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2 transition-colors"
-        >
-          友情链接
-        </button>
-        <button
-          onClick={() => setIsPrivacyOpen(true)}
-          className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2 transition-colors"
-        >
-          隐私政策
-        </button>
-        <a
-          href="https://github.com/Pomran/prts-tactical-radar"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-slate-400 hover:text-[#00e5ff] underline underline-offset-2 transition-colors"
-        >
-          开源仓库
-        </a>
-      </footer>
     </div>
   );
 }
