@@ -193,11 +193,20 @@ export default function App() {
   const [bootLog, setBootLog] = useState('PRTS NEURAL LINK INITIATING...');
 
   // -----------------------------------------------------------------------
-  // Navigation
+  // Navigation & Global Non-Blocking PRTS Toast
   // -----------------------------------------------------------------------
   const [activeTab, setActiveTab] = useState<NavTab>('radar');
   const [consoleTargetAsset, setConsoleTargetAsset] = useState<string | null>(null);
-  const [drillMode, setDrillMode] = useState(false);
+  // Active street patrol ambience ON by default so users never land on a dead-empty map
+  const [drillMode, setDrillMode] = useState(true);
+  const [prtsNotice, setPrtsNotice] = useState<{ text: string; tone: 'cyan' | 'gold' | 'emerald' | 'rose' } | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const notify = useCallback((text: string, tone: 'cyan' | 'gold' | 'emerald' | 'rose' = 'cyan') => {
+    setPrtsNotice({ text, tone });
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setPrtsNotice(null), 3200);
+  }, []);
 
   // -----------------------------------------------------------------------
   // Modals
@@ -338,9 +347,9 @@ export default function App() {
         currentStep++;
       } else {
         clearInterval(interval);
-        setTimeout(() => { setIsBooting(false); prtsAudio.bindUserGesture(); }, 300);
+        setTimeout(() => { setIsBooting(false); prtsAudio.bindUserGesture(); }, 120);
       }
-    }, 280);
+    }, 140);
     return () => clearInterval(interval);
   }, []);
 
@@ -745,7 +754,7 @@ export default function App() {
         setIsLocating(false);
         return;
       }
-      alert('定位失败，请检查网络后重试');
+      notify('定位失败，已保留当前战术坐标，请检查网络或定位权限', 'rose');
       setIsScanning(false);
       setIsLocating(false);
     };
@@ -908,11 +917,11 @@ export default function App() {
       toDoctorId: doc.id,
       message: msg,
     });
-    alert(`作战邀请已发送至 ${doc.name}！演习暗号：${code}`);
+    notify(`⚔️ 作战邀请已发送至 ${doc.name}！暗号：${code}`, 'gold');
   };
 
   const handleSendClue = (doc: DoctorProfile, clueNum: number) => {
-        const msg = `已将【线索 ${clueNum}】投递至 ${doc.name} 的罗德岛会客室！`;
+    const msg = `已将【线索 ${clueNum}】投递至 ${doc.name} 的罗德岛会客室！`;
     addLog('CLUE', myProfile.name, myProfile.assistant.cnName, doc.id, msg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -923,11 +932,11 @@ export default function App() {
       toDoctorId: doc.id,
       message: msg,
     });
-    alert(`线索 ${clueNum} 已成功传递至 ${doc.name}！`);
+    notify(`📜 线索 ${clueNum} 已成功投递至 ${doc.name}！`, 'cyan');
   };
 
   const handleSendMessage = (doc: DoctorProfile, msg: string) => {
-        const logMsg = `战术密话 ➔ ${doc.name}：“${msg}”`;
+    const logMsg = `战术密话 ➔ ${doc.name}：“${msg}”`;
     addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, logMsg);
     lastInteractAtRef.current = Date.now();
     radarApi.interact({
@@ -938,8 +947,19 @@ export default function App() {
       toDoctorId: doc.id,
       message: logMsg,
     });
-    alert(`战术密话已发送至 ${doc.name}！`);
+    notify(`📡 加密密话已发送至 ${doc.name}`, 'emerald');
   };
+
+  const handleGainSanity = useCallback((amount: number, reason: string) => {
+    setMyProfile((p) => ({
+      ...p,
+      sanity: {
+        ...p.sanity,
+        current: Math.min(p.sanity.max, p.sanity.current + amount),
+      },
+    }));
+    addLog('SANITY', profileRef.current.name, profileRef.current.assistant.cnName, profileRef.current.id, `${reason}（+${amount} 理智）`);
+  }, []);
 
   // -----------------------------------------------------------------------
   // 3D Console <-> Radar Sync Helpers
@@ -1034,14 +1054,37 @@ export default function App() {
       />
 
       <main className="flex-1 w-full relative overflow-hidden flex flex-col">
+        {/* Global Non-Blocking PRTS Tactical Notice Banner (replaces browser alert()) */}
+        {prtsNotice && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-[650] max-w-[calc(100vw-2rem)] pointer-events-none animate-in fade-in slide-in-from-top-2">
+            <div
+              className={`px-4 py-2 rounded-lg border backdrop-blur-xl shadow-2xl text-xs font-mono font-bold flex items-center gap-2 ${
+                prtsNotice.tone === 'gold'
+                  ? 'bg-[#1a1506]/95 border-[#ffde00]/75 text-[#ffde00] shadow-[0_0_24px_rgba(255,222,0,0.28)]'
+                  : prtsNotice.tone === 'emerald'
+                  ? 'bg-[#061812]/95 border-emerald-400/75 text-emerald-300 shadow-[0_0_24px_rgba(16,185,129,0.28)]'
+                  : prtsNotice.tone === 'rose'
+                  ? 'bg-[#1b080d]/95 border-rose-400/75 text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.28)]'
+                  : 'bg-[#081524]/95 border-[#00e5ff]/75 text-[#00e5ff] shadow-[0_0_24px_rgba(0,229,255,0.28)]'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-full bg-current animate-ping shrink-0" />
+              <span>{prtsNotice.text}</span>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'radar' && (
           <RadarView
             myProfile={myProfile}
             nearbyDoctors={filteredDoctors}
+            locationName={locationName}
             onSelectDoctor={(doc) => setSelectedDoctor(doc)}
             onSendSanity={handleSendSanity}
             onSendInvite={(doc) => handleSendInvite(doc)}
             onExchangeClue={(doc) => handleSendClue(doc, 7)}
+            onGainSanity={handleGainSanity}
+            onNotify={notify}
             onSendGreet={(doc, msg) => {
               addLog('PING', myProfile.name, myProfile.assistant.cnName, doc.id, `地图互动 ➔ ${doc.name}：${msg}`);
               lastInteractAtRef.current = Date.now();

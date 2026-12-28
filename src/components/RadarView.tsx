@@ -25,12 +25,15 @@ const TacticalMap3DLayer = lazy(() => import('./TacticalMap3DLayer'));
 interface RadarViewProps {
   myProfile: DoctorProfile;
   nearbyDoctors: DoctorProfile[];
+  locationName?: string;
   onSelectDoctor: (doc: DoctorProfile) => void;
   onSendSanity: (doc: DoctorProfile) => void;
   onSendInvite: (doc: DoctorProfile) => void;
   onExchangeClue: (doc: DoctorProfile) => void;
   onSendGreet?: (doc: DoctorProfile, msg: string) => void;
   onSyncWalkedPosition?: (lat: number, lng: number) => void;
+  onGainSanity?: (amount: number, reason: string) => void;
+  onNotify?: (msg: string, tone?: 'cyan' | 'gold' | 'emerald' | 'rose') => void;
   onRefreshScan: () => void;
   filter: RadarFilter;
   setFilter: React.Dispatch<React.SetStateAction<RadarFilter>>;
@@ -48,11 +51,14 @@ interface RadarViewProps {
 export const RadarView: React.FC<RadarViewProps> = ({
   myProfile,
   nearbyDoctors,
+  locationName = '罗德岛战术区',
   onSelectDoctor,
   onSendSanity,
   onSendInvite,
   onSendGreet,
   onSyncWalkedPosition,
+  onGainSanity,
+  onNotify,
   onRefreshScan,
   filter,
   setFilter,
@@ -716,66 +722,73 @@ export const RadarView: React.FC<RadarViewProps> = ({
       {/* Main Leaflet Map Canvas */}
       <div ref={mapContainerRef} className="w-full flex-1 min-h-0 z-0 prts-scanlines" />
 
-      {/* Live Single-Canvas 3D Tactical Map Overlay (Click-to-Move, WASD, Touch D-Pad, Energy Beams) */}
+      {/* Live Single-Canvas 3D Tactical Map Overlay (3-Operator Squad, Crates, Sonar Wave, Beams, Posters) */}
       {enable3DMap && mapInstance && (
         <Suspense fallback={null}>
           <TacticalMap3DLayer
             map={mapInstance}
             myProfile={myProfile}
             nearbyDoctors={nearbyDoctors}
+            locationName={locationName}
             enabled={enable3DMap}
             onSyncWalkedPosition={onSyncWalkedPosition}
             onSelectDoctor={onSelectDoctor}
             onSendSanity={onSendSanity}
             onSendInvite={onSendInvite}
             onSendGreet={onSendGreet}
+            onGainSanity={onGainSanity}
+            onNotify={onNotify}
             onActive3DIdsChange={setActive3DIds}
           />
         </Suspense>
       )}
 
-      {/* Bottom Floating Nearby Doctors Carousel + Locate Button */}
-      <div className="absolute bottom-2.5 left-2.5 right-2.5 z-[400] pointer-events-none flex items-end justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto py-0.5 pr-12 scrollbar-none flex-1 min-w-0">
-          {nearbyDoctors.slice(0, 6).map((doc) => (
-            <button
-              key={doc.id}
-              type="button"
-              onClick={() => {
-                onSelectDoctor(doc);
-                prtsAudio.playClick();
-              }}
-              className="bg-[#0c1422]/92 border border-[#00e5ff]/30 hover:border-[#00e5ff] rounded-lg px-2.5 py-1.5 backdrop-blur-md transition-all flex items-center gap-2 min-w-[156px] shadow-lg group shrink-0 text-left"
-            >
-              <div
-                className="relative w-8 h-8 rounded-full overflow-hidden border shrink-0 bg-[#080d16]"
-                style={{ borderColor: doc.assistant.color }}
+      {/* Bottom Floating Bar: 2D Carousel only in 2D mode; Locate button always pinned bottom-right */}
+      <div className="absolute bottom-3 left-2.5 right-2.5 z-[400] pointer-events-none flex items-end justify-between gap-2">
+        {!enable3DMap ? (
+          <div className="pointer-events-auto flex items-center gap-2 overflow-x-auto py-0.5 pr-12 scrollbar-none flex-1 min-w-0">
+            {nearbyDoctors.slice(0, 6).map((doc) => (
+              <button
+                key={doc.id}
+                type="button"
+                onClick={() => {
+                  onSelectDoctor(doc);
+                  prtsAudio.playClick();
+                }}
+                className="bg-[#0c1422]/92 border border-[#00e5ff]/30 hover:border-[#00e5ff] rounded-lg px-2.5 py-1.5 backdrop-blur-md transition-all flex items-center gap-2 min-w-[156px] shadow-lg group shrink-0 text-left"
               >
-                <img
-                  src={doc.assistant.avatar}
-                  alt={doc.assistant.cnName}
-                  className="w-full h-full object-cover object-top"
-                />
-              </div>
-              <div className="font-mono text-[11px] leading-tight min-w-0">
-                <div className="text-white font-bold truncate max-w-[88px] group-hover:text-[#00e5ff]">
-                  {doc.name}
+                <div
+                  className="relative w-8 h-8 rounded-full overflow-hidden border shrink-0 bg-[#080d16]"
+                  style={{ borderColor: doc.assistant.color }}
+                >
+                  <img
+                    src={doc.assistant.avatar}
+                    alt={doc.assistant.cnName}
+                    className="w-full h-full object-cover object-top"
+                  />
                 </div>
-                <div className="text-[9px] text-slate-400 flex items-center gap-1">
-                  <span className="text-[#00e5ff]">{doc.assistant.cnName}</span>
-                  <span>·</span>
-                  <span className="text-[#ffde00]">
-                    {doc.distance
-                      ? doc.distance < 1000
-                        ? `${doc.distance}m`
-                        : `${(doc.distance / 1000).toFixed(1)}k`
-                      : ''}
-                  </span>
+                <div className="font-mono text-[11px] leading-tight min-w-0">
+                  <div className="text-white font-bold truncate max-w-[88px] group-hover:text-[#00e5ff]">
+                    {doc.name}
+                  </div>
+                  <div className="text-[9px] text-slate-400 flex items-center gap-1">
+                    <span className="text-[#00e5ff]">{doc.assistant.cnName}</span>
+                    <span>·</span>
+                    <span className="text-[#ffde00]">
+                      {doc.distance
+                        ? doc.distance < 1000
+                          ? `${doc.distance}m`
+                          : `${(doc.distance / 1000).toFixed(1)}k`
+                        : ''}
+                    </span>
+                  </div>
                 </div>
-              </div>
-            </button>
-          ))}
-        </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div />
+        )}
 
         {/* Floating Locate Me Button */}
         <button

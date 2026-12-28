@@ -7,17 +7,30 @@ import {
   ArrowRight,
   ArrowUp,
   Box,
+  Camera,
+  Check,
   Compass,
-  Crosshair,
+  Copy,
+  Download,
+  Gamepad2,
   Hand,
   Radio,
+  Radar,
+  Scroll,
   Sparkles,
   Swords,
+  Users,
+  X,
   Zap,
 } from 'lucide-react';
 import type { DoctorProfile, StageDisplayMode, StageMotionMode } from '../types';
 import { getConsoleRecordForOperator } from '../data/consoleCatalog';
-import { TacticalMapScene, type MapUnitDescriptor } from '../three/tacticalMapScene';
+import {
+  TacticalMapScene,
+  type MapCrateDescriptor,
+  type MapUnitDescriptor,
+} from '../three/tacticalMapScene';
+import { generateTacticalPosterDataUrl } from '../utils/posterGenerator';
 import { calculateDistance } from '../utils/geoutils';
 import { prtsAudio } from '../utils/audio';
 
@@ -25,15 +38,26 @@ export interface TacticalMap3DLayerProps {
   map: L.Map | null;
   myProfile: DoctorProfile;
   nearbyDoctors: DoctorProfile[];
+  locationName: string;
   enabled: boolean;
-  /** Called when the user commits their walked tactical coordinates to their profile */
   onSyncWalkedPosition?: (lat: number, lng: number) => void;
   onSelectDoctor: (doc: DoctorProfile) => void;
   onSendSanity: (doc: DoctorProfile) => void;
   onSendInvite: (doc: DoctorProfile) => void;
   onSendGreet?: (doc: DoctorProfile, msg: string) => void;
-  /** Reports which doctor IDs are currently rendered in 3D so Leaflet hides duplicate circular avatars */
+  onGainSanity?: (amount: number, reason: string) => void;
+  onNotify?: (msg: string, tone?: 'cyan' | 'gold' | 'emerald' | 'rose') => void;
   onActive3DIdsChange?: (ids: string[]) => void;
+}
+
+interface StreetCrate {
+  id: string;
+  lat: number;
+  lng: number;
+  kind: 'sanity' | 'clue';
+  clueNum?: number;
+  label: string;
+  color: string;
 }
 
 interface FloatingBubble {
@@ -52,90 +76,143 @@ interface ScreenBadge {
   accent: string;
   isSelf: boolean;
   isSelected: boolean;
+  isPatrol?: boolean;
   distance?: number;
   bubble?: string;
 }
 
-const MAX_3D_DOCTORS = 7; // +1 self = max 8 live 3D characters on 1 shared WebGL context
-const PROXIMITY_METERS = 350;
+interface CrateScreenTag {
+  id: string;
+  x: number;
+  y: number;
+  label: string;
+  color: string;
+  kind: 'sanity' | 'clue';
+}
+
+const MAX_3D_DOCTORS = 5; // +3 player squad = max 8 live animated 3D characters on 1 shared WebGL context!
+const PROXIMITY_METERS = 320;
+const PICKUP_METERS = 80;
+
+function spawnCratesAround(lat: number, lng: number, ownedClues: number[]): StreetCrate[] {
+  const missingClues = [1, 2, 3, 4, 5, 6, 7].filter((n) => !ownedClues.includes(n));
+  const offsets: Array<[number, number, 'sanity' | 'clue']> = [
+    [0.0019, 0.0022, 'clue'],
+    [-0.0021, 0.0018, 'sanity'],
+    [0.0016, -0.0024, 'clue'],
+    [-0.0018, -0.0020, 'sanity'],
+  ];
+  return offsets.map(([dLat, dLng, kind], idx) => {
+    const clueNum =
+      kind === 'clue'
+        ? missingClues[idx % Math.max(1, missingClues.length)] ?? ((idx % 7) + 1)
+        : undefined;
+    return {
+      id: `crate_${Date.now()}_${idx}`,
+      lat: lat + dLat + (Math.random() - 0.5) * 0.0006,
+      lng: lng + dLng + (Math.random() - 0.5) * 0.0006,
+      kind,
+      clueNum,
+      label: kind === 'sanity' ? '⚡ 应急理智箱 +15' : `📜 线索 ${clueNum}`,
+      color: kind === 'sanity' ? '#ffde00' : '#00e5ff',
+    };
+  });
+}
 
 export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
   map,
   myProfile,
   nearbyDoctors,
+  locationName,
   enabled,
   onSyncWalkedPosition,
   onSelectDoctor,
   onSendSanity,
   onSendInvite,
   onSendGreet,
+  onGainSanity,
+  onNotify,
   onActive3DIdsChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<TacticalMapScene | null>(null);
 
-  // Player's live on-map controllable coordinates (starts at real/camouflaged radar position)
   const baseLat = myProfile.isCamouflaged && myProfile.jitterLat ? myProfile.jitterLat : myProfile.lat;
   const baseLng = myProfile.isCamouflaged && myProfile.jitterLng ? myProfile.jitterLng : myProfile.lng;
+  const safeBaseLat = Number.isFinite(baseLat) ? baseLat : 31.1925;
+  const safeBaseLng = Number.isFinite(baseLng) ? baseLng : 121.3039;
 
-  const avatarPosRef = useRef<{ lat: number; lng: number }>({
-    lat: Number.isFinite(baseLat) ? baseLat : 31.1925,
-    lng: Number.isFinite(baseLng) ? baseLng : 121.3039,
-  });
-  const headingRef = useRef<number>(0); // 0 = facing camera/south, PI = north, +PI/2 = east, -PI/2 = west
-  const waypointRef = useRef<{ lat: number; lng: number; targetDocId?: string } | null>(null);
-  const keysRef = useRef<{ up: boolean; down: boolean; left: boolean; right: boolean }>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-  });
+  // Player leader position + trail breadcrumbs for 3-operator squad formation!
+  const avatarPosRef = useRef<{ lat: number; lng: number }>({ lat: safeBaseLat, lng: safeBaseLng });
+  const headingRef = useRef<number>(0);
+  const trailRef = useRef<Array<{ lat: number; lng: number; yaw: number }>>([]);
+  const waypointRef = useRef<{ lat: number; lng: number; targetDocId?: string; targetCrateId?: string } | null>(null);
+  const keysRef = useRef({ up: false, down: false, left: false, right: false });
 
+  // Autonomous patrol offsets for drill/patrol doctors so the streets feel alive!
+  const patrolStateRef = useRef<Map<string, { lat: number; lng: number; targetLat: number; targetLng: number; yaw: number; waitUntil: number }>>(new Map());
+
+  // Collectible 3D crates & Clue 1-7 collection progression
+  const [collectedClues, setCollectedClues] = useState<number[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('prts_collected_clues') || '[]');
+      return Array.isArray(saved) ? saved : [7];
+    } catch {
+      return [7];
+    }
+  });
+  const collectedCluesRef = useRef(collectedClues);
+  collectedCluesRef.current = collectedClues;
+
+  const cratesRef = useRef<StreetCrate[]>(spawnCratesAround(safeBaseLat, safeBaseLng, collectedClues));
+  const [crateTags, setCrateTags] = useState<CrateScreenTag[]>([]);
+
+  // Interactive game state
+  const [squadMode, setSquadMode] = useState(true);
   const [displayMode, setDisplayMode] = useState<StageDisplayMode>('standard');
-  const [stance, setStance] = useState<'auto' | StageMotionMode>('auto');
-  const [followCamera, setFollowCamera] = useState(false);
-  const [showDpad, setShowDpad] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
-  );
+  const [showDpad, setShowDpad] = useState(false);
   const [lockedDoctorId, setLockedDoctorId] = useState<string | null>(null);
   const [nearbyPromptDocId, setNearbyPromptDocId] = useState<string | null>(null);
   const [walkOffsetMeters, setWalkOffsetMeters] = useState(0);
   const [badges, setBadges] = useState<ScreenBadge[]>([]);
   const [bubbles, setBubbles] = useState<FloatingBubble[]>([]);
+  const [posterUrl, setPosterUrl] = useState<string | null>(null);
+  const [copiedShareText, setCopiedShareText] = useState(false);
 
-  const bubblesRef = useRef<FloatingBubble[]>([]);
+  const bubblesRef = useRef(bubbles);
   bubblesRef.current = bubbles;
-
-  // Keep latest props in refs for 60fps animation loop
   const myProfileRef = useRef(myProfile);
   myProfileRef.current = myProfile;
-  const nearbyRef = useRef(nearbyDoctors);
-  nearbyRef.current = nearbyDoctors;
   const lockedRef = useRef(lockedDoctorId);
   lockedRef.current = lockedDoctorId;
-  const stanceRef = useRef(stance);
-  stanceRef.current = stance;
-  const followRef = useRef(followCamera);
-  followRef.current = followCamera;
+  const squadModeRef = useRef(squadMode);
+  squadModeRef.current = squadMode;
 
-  // When base profile GPS updates substantially (and user hasn't manually walked away), re-anchor
-  const lastBaseRef = useRef({ lat: baseLat, lng: baseLng });
   useEffect(() => {
-    if (!Number.isFinite(baseLat) || !Number.isFinite(baseLng)) return;
-    const moved = calculateDistance(lastBaseRef.current.lat, lastBaseRef.current.lng, baseLat, baseLng);
-    if (moved > 30) {
-      lastBaseRef.current = { lat: baseLat, lng: baseLng };
-      avatarPosRef.current = { lat: baseLat, lng: baseLng };
+    try {
+      localStorage.setItem('prts_collected_clues', JSON.stringify(collectedClues));
+    } catch { /* ignore */ }
+  }, [collectedClues]);
+
+  // Re-anchor if real GPS jumps significantly
+  const lastBaseRef = useRef({ lat: safeBaseLat, lng: safeBaseLng });
+  useEffect(() => {
+    const moved = calculateDistance(lastBaseRef.current.lat, lastBaseRef.current.lng, safeBaseLat, safeBaseLng);
+    if (moved > 80) {
+      lastBaseRef.current = { lat: safeBaseLat, lng: safeBaseLng };
+      avatarPosRef.current = { lat: safeBaseLat, lng: safeBaseLng };
+      trailRef.current = [];
       waypointRef.current = null;
+      cratesRef.current = spawnCratesAround(safeBaseLat, safeBaseLng, collectedCluesRef.current);
       setWalkOffsetMeters(0);
     }
-  }, [baseLat, baseLng]);
+  }, [safeBaseLat, safeBaseLng]);
 
-  // Select up to 7 closest nearby doctors who have 3D GLB models
   const active3DDoctors = useMemo(() => {
     if (!enabled) return [];
-    const withModels = nearbyDoctors.filter((d) => Boolean(getConsoleRecordForOperator(d.assistant)));
-    return withModels.slice(0, MAX_3D_DOCTORS);
+    return nearbyDoctors
+      .filter((d) => Boolean(getConsoleRecordForOperator(d.assistant)))
+      .slice(0, MAX_3D_DOCTORS);
   }, [enabled, nearbyDoctors]);
 
   const active3DDoctorsRef = useRef(active3DDoctors);
@@ -148,27 +225,77 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
       return;
     }
     const ids = active3DDoctors.map((d) => d.id);
-    if (getConsoleRecordForOperator(myProfile.assistant)) {
-      ids.push(myProfile.id);
-    }
+    if (getConsoleRecordForOperator(myProfile.assistant)) ids.push(myProfile.id);
     onActive3DIdsChange(ids);
   }, [enabled, active3DDoctors, myProfile.id, myProfile.assistant, onActive3DIdsChange]);
 
   const pushBubble = useCallback((unitId: string, text: string, accent = '#00e5ff', ttlMs = 3400) => {
     const expiresAt = Date.now() + ttlMs;
-    setBubbles((prev) => [...prev.filter((b) => b.unitId !== unitId && b.expiresAt > Date.now()), { unitId, text, accent, expiresAt }]);
+    setBubbles((prev) => [
+      ...prev.filter((b) => b.unitId !== unitId && b.expiresAt > Date.now()),
+      { unitId, text, accent, expiresAt },
+    ]);
   }, []);
 
-  // Clean expired bubbles periodically
+  // Greet the Doctor on initial 3D drop-in!
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setTimeout(() => {
+      pushBubble(
+        myProfileRef.current.id,
+        `✨ ${myProfileRef.current.assistant.cnName}空降就位！点空投或地图开跑`,
+        '#ffde00',
+        4200,
+      );
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [enabled, myProfile.assistant.id, pushBubble]);
+
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
       setBubbles((prev) => (prev.some((b) => b.expiresAt <= now) ? prev.filter((b) => b.expiresAt > now) : prev));
-    }, 800);
+    }, 700);
     return () => clearInterval(timer);
   }, []);
 
-  // Keyboard WASD + Arrow controls
+  // Trigger Full-Map 3D Sonar Shockwave!
+  const fireSonarPulse = useCallback(() => {
+    if (!map || !sceneRef.current) return;
+    prtsAudio.playRadarPing();
+    const pt = map.latLngToContainerPoint([avatarPosRef.current.lat, avatarPosRef.current.lng]);
+    sceneRef.current.spawnShockwave(pt.x, pt.y, '#00e5ff', 48, 1.4);
+    setTimeout(() => sceneRef.current?.spawnShockwave(pt.x, pt.y, '#ffde00', 30, 1.1), 180);
+    pushBubble(myProfileRef.current.id, `📡 全域声呐展开！侦测到 ${active3DDoctorsRef.current.length} 名博士与 ${cratesRef.current.length} 个空投`, '#00e5ff', 3200);
+    onNotify?.(`声呐脉冲已覆盖街区 · 发现 ${cratesRef.current.length} 个可拾取空投箱`, 'cyan');
+  }, [map, pushBubble, onNotify]);
+
+  // Squad Showoff Action
+  const triggerSquadShowcase = useCallback(() => {
+    if (!sceneRef.current) return;
+    prtsAudio.playPRTSBoot();
+    const p = myProfileRef.current;
+    sceneRef.current.triggerUnitCelebrate(p.id, 2.6);
+    sceneRef.current.triggerUnitCelebrate(`${p.id}_sq_0`, 2.6);
+    sceneRef.current.triggerUnitCelebrate(`${p.id}_sq_1`, 2.6);
+    pushBubble(p.id, `「${(p.assistant.quote || '罗德岛战术小队就绪！').slice(0, 26)}」`, '#ffde00', 3400);
+  }, [pushBubble]);
+
+  // Capture Live 3D Tactical Share Poster!
+  const handleCapturePoster = useCallback(() => {
+    prtsAudio.playClick();
+    const url = generateTacticalPosterDataUrl({
+      webglCanvas: canvasRef.current,
+      profile: myProfileRef.current,
+      locationName,
+      collectedClues: collectedCluesRef.current,
+      squadMode: squadModeRef.current,
+      nearbyCount: active3DDoctorsRef.current.length,
+    });
+    if (url) setPosterUrl(url);
+  }, [locationName]);
+
+  // Keyboard shortcuts: WASD / Arrows + 1/2/3/4 tactical hotkeys
   useEffect(() => {
     if (!enabled) return;
     const isTyping = (target: EventTarget | null) => {
@@ -182,6 +309,10 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
       if (k === 's' || e.key === 'ArrowDown') { keysRef.current.down = true; waypointRef.current = null; }
       if (k === 'a' || e.key === 'ArrowLeft') { keysRef.current.left = true; waypointRef.current = null; }
       if (k === 'd' || e.key === 'ArrowRight') { keysRef.current.right = true; waypointRef.current = null; }
+      if (k === '1') fireSonarPulse();
+      if (k === '2') { prtsAudio.playClick(); setSquadMode((v) => !v); }
+      if (k === '3') triggerSquadShowcase();
+      if (k === '4') handleCapturePoster();
     };
     const onKeyUp = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
@@ -201,38 +332,46 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [enabled]);
+  }, [enabled, fireSonarPulse, triggerSquadShowcase, handleCapturePoster]);
 
-  // Leaflet map click handler: click a 3D Doctor to lock/interact, or click open ground to walk there!
+  // Direct Map Click: Click a 3D Crate -> Sprint to collect; Click a 3D Doctor -> Lock & Interact; Click ground -> Move Squad!
   useEffect(() => {
     if (!map || !enabled) return;
     const onMapClick = (e: L.LeafletMouseEvent) => {
       const clickPt = e.containerPoint;
-      // Check if user clicked on any 3D Doctor's footprint (~36px radius)
+
+      // 1. Check 3D Supply/Clue Crates first
+      for (const crate of cratesRef.current) {
+        const pt = map.latLngToContainerPoint([crate.lat, crate.lng]);
+        if (Math.hypot(clickPt.x - pt.x, clickPt.y - (pt.y - 16)) < 38) {
+          prtsAudio.playClick();
+          waypointRef.current = { lat: crate.lat, lng: crate.lng, targetCrateId: crate.id };
+          pushBubble(myProfileRef.current.id, `🏃 小队全速前往回收 ${crate.label}`, crate.color, 2200);
+          return;
+        }
+      }
+
+      // 2. Check nearby 3D Doctors
       for (const doc of active3DDoctorsRef.current) {
-        const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-        const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
+        const patrol = patrolStateRef.current.get(doc.id);
+        const dLat = patrol ? patrol.lat : doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
+        const dLng = patrol ? patrol.lng : doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
         const pt = map.latLngToContainerPoint([dLat, dLng]);
-        const dx = clickPt.x - pt.x;
-        const dy = clickPt.y - (pt.y - 26); // center of character body
-        if (Math.hypot(dx, dy) < 42) {
+        if (Math.hypot(clickPt.x - pt.x, clickPt.y - (pt.y - 30)) < 46) {
           prtsAudio.playTargetDetected();
           setLockedDoctorId(doc.id);
           return;
         }
       }
 
-      // Check if clicked on self
+      // 3. Check self
       const selfPt = map.latLngToContainerPoint([avatarPosRef.current.lat, avatarPosRef.current.lng]);
-      if (Math.hypot(clickPt.x - selfPt.x, clickPt.y - (selfPt.y - 26)) < 40) {
-        prtsAudio.playClick();
-        setLockedDoctorId(null);
-        sceneRef.current?.triggerUnitCelebrate(myProfileRef.current.id, 1.8);
-        pushBubble(myProfileRef.current.id, myProfileRef.current.assistant.quote.slice(0, 26), '#ffde00', 2600);
+      if (Math.hypot(clickPt.x - selfPt.x, clickPt.y - (selfPt.y - 30)) < 42) {
+        triggerSquadShowcase();
         return;
       }
 
-      // Otherwise set Click-to-Move tactical waypoint!
+      // 4. Open ground -> Sprint Squad to clicked coordinate!
       prtsAudio.playClick();
       waypointRef.current = { lat: e.latlng.lat, lng: e.latlng.lng };
     };
@@ -241,9 +380,9 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
     return () => {
       map.off('click', onMapClick);
     };
-  }, [map, enabled, pushBubble]);
+  }, [map, enabled, pushBubble, triggerSquadShowcase]);
 
-  // Main WebGL 2.5D Tactical Scene + 60fps Movement & Projection Sync Loop
+  // Main 60fps Game Loop: Squad Trail Physics, Crate Collection, Patrol AI, WebGL Sync
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !map || !enabled) return;
@@ -277,31 +416,30 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
       const nowSec = nowMs / 1000;
 
       const zoom = map.getZoom();
-      // Speed scales smoothly with map zoom so running feels crisp at street & district level
-      const degPerSec = 0.00055 * Math.pow(2, Math.max(0, 15.5 - zoom));
-      const scalePx = Math.max(9.5, Math.min(16.5, 11.5 + (zoom - 13.5) * 1.15));
+      const degPerSec = 0.00072 * Math.pow(2, Math.max(0, 15.5 - zoom));
+      // Larger, bolder 3D characters so they truly command the battlefield!
+      const scalePx = Math.max(12.5, Math.min(21, 15.2 + (zoom - 14) * 1.35));
 
-      // 1. Movement physics (WASD / D-pad or Click-to-Move waypoint)
+      // 1. Player Leader Movement (WASD / D-Pad / Click-to-Move)
       let vx = (keysRef.current.right ? 1 : 0) - (keysRef.current.left ? 1 : 0);
       let vy = (keysRef.current.up ? 1 : 0) - (keysRef.current.down ? 1 : 0);
       let isMoving = false;
+      const cosLat = Math.max(0.35, Math.cos((avatarPosRef.current.lat * Math.PI) / 180));
 
       if (vx !== 0 || vy !== 0) {
         const len = Math.hypot(vx, vy);
         vx /= len;
         vy /= len;
         avatarPosRef.current.lat += vy * degPerSec * dt;
-        avatarPosRef.current.lng += (vx * degPerSec * dt) / Math.max(0.35, Math.cos((avatarPosRef.current.lat * Math.PI) / 180));
-        // Yaw: 0 = south (+Z toward camera), PI = north, +PI/2 = east, -PI/2 = west
+        avatarPosRef.current.lng += (vx * degPerSec * dt) / cosLat;
         headingRef.current = Math.atan2(vx, -vy);
         isMoving = true;
       } else if (waypointRef.current) {
         const wp = waypointRef.current;
         const dLat = wp.lat - avatarPosRef.current.lat;
         const dLng = wp.lng - avatarPosRef.current.lng;
-        const cosLat = Math.max(0.35, Math.cos((avatarPosRef.current.lat * Math.PI) / 180));
         const distDeg = Math.hypot(dLat, dLng * cosLat);
-        const step = degPerSec * 1.25 * dt;
+        const step = degPerSec * 1.35 * dt;
         if (distDeg <= step * 1.15) {
           avatarPosRef.current.lat = wp.lat;
           avatarPosRef.current.lng = wp.lng;
@@ -321,42 +459,85 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         }
       }
 
-      if (isMoving && followRef.current) {
-        map.panTo([avatarPosRef.current.lat, avatarPosRef.current.lng], { animate: false });
+      // Record breadcrumb trail when leader moves (drives smooth 3-Operator Squad Follow!)
+      if (isMoving) {
+        const trail = trailRef.current;
+        const last = trail[0];
+        if (!last || Math.hypot(last.lat - avatarPosRef.current.lat, last.lng - avatarPosRef.current.lng) > 0.00008) {
+          trail.unshift({
+            lat: avatarPosRef.current.lat,
+            lng: avatarPosRef.current.lng,
+            yaw: headingRef.current,
+          });
+          if (trail.length > 48) trail.pop();
+        }
       }
 
-      // 2. Build 3D unit descriptors locked to Leaflet container coordinates
-      const selfProfile = myProfileRef.current;
+      // 2. Check Collectible 3D Crates Pickup!
       const selfPt = map.latLngToContainerPoint([avatarPosRef.current.lat, avatarPosRef.current.lng]);
+      for (let i = cratesRef.current.length - 1; i >= 0; i--) {
+        const crate = cratesRef.current[i];
+        const distM = calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, crate.lat, crate.lng);
+        if (distM <= PICKUP_METERS) {
+          const cPt = map.latLngToContainerPoint([crate.lat, crate.lng]);
+          scene.spawnShockwave(cPt.x, cPt.y, crate.color, 18, 0.95);
+          scene.triggerUnitCelebrate(myProfileRef.current.id, 1.8);
+          prtsAudio.playSanityChime();
+          confetti({
+            particleCount: 40,
+            spread: 60,
+            origin: { y: 0.6 },
+            colors: [crate.color, '#ffffff', '#ffde00'],
+          });
+
+          if (crate.kind === 'sanity') {
+            onGainSanity?.(15, '拾取街区应急理智空投箱');
+            pushBubble(myProfileRef.current.id, '⚡ 拾取应急理智箱！理智 +15', '#ffde00', 3000);
+            onNotify?.('⚡ 成功回收街区【应急理智空投箱】，理智 +15！', 'gold');
+          } else if (crate.clueNum) {
+            const cNum = crate.clueNum;
+            const prev = collectedCluesRef.current;
+            const next = prev.includes(cNum) ? prev : [...prev, cNum].sort((a, b) => a - b);
+            setCollectedClues(next);
+            if (next.length === 7 && prev.length < 7) {
+              pushBubble(myProfileRef.current.id, '🎉 7条线索集齐！罗德岛线索交流开启！', '#ffde00', 4500);
+              onNotify?.('🎉 线索 1~7 全部集齐！罗德岛会客室线索交流派对已启动！', 'gold');
+              confetti({ particleCount: 110, spread: 95, origin: { y: 0.55 } });
+            } else {
+              pushBubble(myProfileRef.current.id, `📜 成功截获【线索 ${cNum}】(${next.length}/7)`, '#00e5ff', 3000);
+              onNotify?.(`📜 回收加密信标，获得【线索 ${cNum}】(${next.length}/7)`, 'cyan');
+            }
+          }
+
+          // Replace collected crate with a fresh drop slightly further away
+          cratesRef.current.splice(i, 1);
+          const angle = Math.random() * Math.PI * 2;
+          const distDeg = 0.0022 + Math.random() * 0.0014;
+          const nextMissing = [1, 2, 3, 4, 5, 6, 7].filter((n) => !collectedCluesRef.current.includes(n));
+          const nextKind: 'sanity' | 'clue' = Math.random() < 0.55 && nextMissing.length > 0 ? 'clue' : 'sanity';
+          const nextClue = nextKind === 'clue' ? nextMissing[Math.floor(Math.random() * nextMissing.length)] : undefined;
+          cratesRef.current.push({
+            id: `crate_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            lat: avatarPosRef.current.lat + Math.sin(angle) * distDeg,
+            lng: avatarPosRef.current.lng + (Math.cos(angle) * distDeg) / cosLat,
+            kind: nextKind,
+            clueNum: nextClue,
+            label: nextKind === 'sanity' ? '⚡ 应急理智箱 +15' : `📜 线索 ${nextClue}`,
+            color: nextKind === 'sanity' ? '#ffde00' : '#00e5ff',
+          });
+        }
+      }
+
+      // 3. Build 3D Unit Descriptors (Player's 3-Operator Squad + Nearby Live/Patrol Doctors)
+      const selfProfile = myProfileRef.current;
       const descriptors: MapUnitDescriptor[] = [];
       const nextBadges: ScreenBadge[] = [];
-
-      const selfRec = getConsoleRecordForOperator(selfProfile.assistant);
       const activeBubbles = bubblesRef.current;
       const bubbleFor = (id: string) => activeBubbles.find((b) => b.unitId === id && b.expiresAt > Date.now())?.text;
 
-      // Determine nearest / locked doctor for auto-facing & proximity link
-      let closestDoc: DoctorProfile | null = null;
-      let closestDistM = Infinity;
-      let lockedDocObj: DoctorProfile | null = null;
-
-      for (const doc of active3DDoctorsRef.current) {
-        const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-        const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
-        const distM = calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, dLat, dLng);
-        if (distM < closestDistM) {
-          closestDistM = distM;
-          closestDoc = doc;
-        }
-        if (doc.id === lockedRef.current) lockedDocObj = doc;
-      }
-
-      const focusDoc = lockedDocObj || (closestDistM <= PROXIMITY_METERS ? closestDoc : null);
-      let focusPt: { x: number; y: number } | null = null;
-
+      // Leader (Assistant)
+      const selfRec = getConsoleRecordForOperator(selfProfile.assistant);
       if (selfRec) {
-        const selfMotion: StageMotionMode =
-          isMoving ? 'run' : stanceRef.current === 'auto' ? 'idle' : stanceRef.current;
         descriptors.push({
           id: selfProfile.id,
           glb: selfRec.glb,
@@ -365,13 +546,13 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
           screenX: selfPt.x,
           screenY: selfPt.y,
           headingYaw: headingRef.current,
-          motion: selfMotion,
+          motion: isMoving ? 'run' : 'idle',
           selected: true,
-          scalePx: scalePx * 1.06,
+          scalePx: scalePx * 1.08,
         });
         nextBadges.push({
           id: selfProfile.id,
-          name: `${selfProfile.name}`,
+          name: selfProfile.name,
           sub: selfProfile.assistant.cnName,
           x: selfPt.x,
           y: selfPt.y,
@@ -382,23 +563,107 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         });
       }
 
+      // 2 Squad Wingmen (Support Operators following smoothly in tactical formation!)
+      if (squadModeRef.current) {
+        const flankOffsets = [
+          { trailIdx: 7, sideLat: -0.00028, sideLng: -0.00052 },
+          { trailIdx: 14, sideLat: -0.00028, sideLng: 0.00052 },
+        ];
+        selfProfile.supportOperators.slice(0, 2).forEach((sup, idx) => {
+          const rec = getConsoleRecordForOperator(sup.operator);
+          if (!rec) return;
+          const slot = flankOffsets[idx];
+          const crumb = trailRef.current[Math.min(slot.trailIdx, trailRef.current.length - 1)];
+          const sLat = isMoving && crumb ? crumb.lat : avatarPosRef.current.lat + slot.sideLat;
+          const sLng = isMoving && crumb ? crumb.lng : avatarPosRef.current.lng + slot.sideLng;
+          const sPt = map.latLngToContainerPoint([sLat, sLng]);
+          descriptors.push({
+            id: `${selfProfile.id}_sq_${idx}`,
+            glb: rec.glb,
+            accentColor: sup.operator.color || '#00e5ff',
+            isSelf: false,
+            isSquadMate: true,
+            screenX: sPt.x,
+            screenY: sPt.y,
+            headingYaw: isMoving && crumb ? crumb.yaw : headingRef.current,
+            motion: isMoving ? 'run' : 'idle',
+            selected: false,
+            scalePx: scalePx * 0.9,
+          });
+        });
+      }
+
+      // Nearby Doctors (with gentle street patrol AI for drill/patrol operators!)
+      let closestDoc: DoctorProfile | null = null;
+      let closestDistM = Infinity;
+      let lockedDocObj: DoctorProfile | null = null;
+      let focusPt: { x: number; y: number } | null = null;
+
       for (const doc of active3DDoctorsRef.current) {
         const rec = getConsoleRecordForOperator(doc.assistant);
         if (!rec) continue;
-        const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-        const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
-        const pt = map.latLngToContainerPoint([dLat, dLng]);
-        const distM = Math.round(
-          calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, dLat, dLng),
-        );
-        const isFocused = focusDoc?.id === doc.id;
-        if (isFocused) focusPt = { x: pt.x, y: pt.y };
+        const anchorLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
+        const anchorLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
 
-        // Make nearby/locked Doctor gently turn to face player!
-        const faceYaw =
-          isFocused || distM <= PROXIMITY_METERS * 1.5
-            ? Math.atan2(selfPt.x - pt.x, selfPt.y - pt.y)
-            : -0.25;
+        let dLat = anchorLat;
+        let dLng = anchorLng;
+        let docMotion: StageMotionMode = 'idle';
+        let docYaw = -0.25;
+
+        // Gentle autonomous patrol for drill doctors when not locked/interacting
+        if (doc.isDrillTarget && !doc.isBeacon) {
+          let ps = patrolStateRef.current.get(doc.id);
+          if (!ps) {
+            ps = {
+              lat: anchorLat,
+              lng: anchorLng,
+              targetLat: anchorLat + (Math.random() - 0.5) * 0.0014,
+              targetLng: anchorLng + (Math.random() - 0.5) * 0.0014,
+              yaw: 0,
+              waitUntil: nowSec + 1.5 + Math.random() * 2.5,
+            };
+            patrolStateRef.current.set(doc.id, ps);
+          }
+          const nearPlayer = calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, ps.lat, ps.lng) < PROXIMITY_METERS;
+          if (lockedRef.current !== doc.id && !nearPlayer) {
+            if (nowSec > ps.waitUntil) {
+              const pDLat = ps.targetLat - ps.lat;
+              const pDLng = ps.targetLng - ps.lng;
+              const pDist = Math.hypot(pDLat, pDLng * cosLat);
+              const pStep = degPerSec * 0.28 * dt;
+              if (pDist <= pStep * 1.5) {
+                ps.waitUntil = nowSec + 2.5 + Math.random() * 3.5;
+                ps.targetLat = anchorLat + (Math.random() - 0.5) * 0.0018;
+                ps.targetLng = anchorLng + (Math.random() - 0.5) * 0.0018;
+              } else {
+                ps.lat += (pDLat / pDist) * pStep;
+                ps.lng += ((pDLng * cosLat) / pDist) * (pStep / cosLat);
+                ps.yaw = Math.atan2((pDLng * cosLat) / pDist, -(pDLat / pDist));
+                docMotion = 'run';
+              }
+            }
+          }
+          dLat = ps.lat;
+          dLng = ps.lng;
+          docYaw = ps.yaw;
+        }
+
+        const distM = Math.round(calculateDistance(avatarPosRef.current.lat, avatarPosRef.current.lng, dLat, dLng));
+        if (distM < closestDistM) {
+          closestDistM = distM;
+          closestDoc = doc;
+        }
+        if (doc.id === lockedRef.current) lockedDocObj = doc;
+
+        const pt = map.latLngToContainerPoint([dLat, dLng]);
+        const isFocused = lockedRef.current === doc.id || distM <= PROXIMITY_METERS;
+        if (isFocused) {
+          docYaw = Math.atan2(selfPt.x - pt.x, selfPt.y - pt.y);
+          docMotion = 'idle';
+          if (lockedRef.current === doc.id || (!lockedDocObj && closestDoc?.id === doc.id)) {
+            focusPt = { x: pt.x, y: pt.y };
+          }
+        }
 
         descriptors.push({
           id: doc.id,
@@ -407,11 +672,12 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
           isSelf: false,
           screenX: pt.x,
           screenY: pt.y,
-          headingYaw: faceYaw,
-          motion: 'idle',
+          headingYaw: docYaw,
+          motion: docMotion,
           selected: isFocused,
           scalePx,
         });
+
         nextBadges.push({
           id: doc.id,
           name: doc.name,
@@ -421,14 +687,38 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
           accent: doc.assistant.color || '#00e5ff',
           isSelf: false,
           isSelected: isFocused,
+          isPatrol: doc.isDrillTarget,
           distance: distM,
           bubble: bubbleFor(doc.id),
         });
       }
 
+      // Sync 3D Crates
+      const crateDescs: MapCrateDescriptor[] = [];
+      const nextCrateTags: CrateScreenTag[] = [];
+      for (const cr of cratesRef.current) {
+        const pt = map.latLngToContainerPoint([cr.lat, cr.lng]);
+        crateDescs.push({
+          id: cr.id,
+          screenX: pt.x,
+          screenY: pt.y,
+          color: cr.color,
+          kind: cr.kind,
+          scalePx,
+        });
+        nextCrateTags.push({
+          id: cr.id,
+          x: pt.x,
+          y: pt.y,
+          label: cr.label,
+          color: cr.color,
+          kind: cr.kind,
+        });
+      }
+
+      scene.syncCrates(crateDescs);
       scene.syncUnits(descriptors, nowSec);
 
-      // Waypoint FX
       if (waypointRef.current) {
         const wpPt = map.latLngToContainerPoint([waypointRef.current.lat, waypointRef.current.lng]);
         scene.setWaypoint({ x: selfPt.x, y: selfPt.y }, { x: wpPt.x, y: wpPt.y }, scalePx);
@@ -436,27 +726,22 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         scene.setWaypoint(null, null);
       }
 
-      // Proximity / Target Link Line
-      if (focusPt && focusDoc) {
-        scene.setProximityLink(
-          { x: selfPt.x, y: selfPt.y },
-          focusPt,
-          lockedRef.current === focusDoc.id ? '#00e5ff' : '#ffde00',
-        );
+      if (focusPt) {
+        scene.setProximityLink({ x: selfPt.x, y: selfPt.y }, focusPt, '#00e5ff');
       } else {
         scene.setProximityLink(null, null);
       }
 
       scene.render(t);
 
-      // Throttle React DOM overlay sync to ~30fps so DOM badges & proximity bar stay silky smooth
+      // Throttled 30fps DOM overlay sync
       if (nowMs - lastUiSync > 32) {
         lastUiSync = nowMs;
         setBadges(nextBadges);
-        const walkedM = Math.round(
-          calculateDistance(baseLat, baseLng, avatarPosRef.current.lat, avatarPosRef.current.lng),
+        setCrateTags(nextCrateTags);
+        setWalkOffsetMeters(
+          Math.round(calculateDistance(safeBaseLat, safeBaseLng, avatarPosRef.current.lat, avatarPosRef.current.lng)),
         );
-        setWalkOffsetMeters(walkedM);
         const autoProxId = closestDistM <= PROXIMITY_METERS && closestDoc ? closestDoc.id : null;
         setNearbyPromptDocId((prev) => (prev === autoProxId ? prev : autoProxId));
       }
@@ -465,68 +750,56 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
     };
 
     rafId = requestAnimationFrame(loop);
-
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       scene.dispose();
       sceneRef.current = null;
     };
-  }, [map, enabled, baseLat, baseLng]);
+  }, [map, enabled, safeBaseLat, safeBaseLng, onGainSanity, onNotify, pushBubble]);
 
-  // Sync hologram shader toggle
   useEffect(() => {
     sceneRef.current?.setDisplayMode(displayMode);
   }, [displayMode]);
 
-  // Helper to fire 3D energy beam + celebration animations + speech bubbles
   const fireInteraction = (doc: DoctorProfile, kind: 'sanity' | 'invite' | 'greet') => {
     if (!map || !sceneRef.current) return;
-    const dLat = doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
-    const dLng = doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
+    const patrol = patrolStateRef.current.get(doc.id);
+    const dLat = patrol ? patrol.lat : doc.isCamouflaged && doc.jitterLat ? doc.jitterLat : doc.lat;
+    const dLng = patrol ? patrol.lng : doc.isCamouflaged && doc.jitterLng ? doc.jitterLng : doc.lng;
     const fromPt = map.latLngToContainerPoint([avatarPosRef.current.lat, avatarPosRef.current.lng]);
     const toPt = map.latLngToContainerPoint([dLat, dLng]);
 
-    // Turn self toward target
     headingRef.current = Math.atan2(toPt.x - fromPt.x, toPt.y - fromPt.y);
 
     if (kind === 'sanity') {
       prtsAudio.playSanityChime();
       sceneRef.current.fireBeam({ x: fromPt.x, y: fromPt.y }, { x: toPt.x, y: toPt.y }, '#ffde00');
-      sceneRef.current.triggerUnitCelebrate(myProfile.id, 2.2);
+      sceneRef.current.triggerUnitCelebrate(myProfile.id, 2.3);
       sceneRef.current.triggerUnitCelebrate(doc.id, 2.6);
       pushBubble(myProfile.id, `⚡ 投递理智顶剂 → ${doc.name}`, '#ffde00');
-      setTimeout(() => pushBubble(doc.id, `收到！理智 +10，感谢博士！`, '#ffde00'), 550);
-      confetti({
-        particleCount: 36,
-        spread: 55,
-        origin: { y: 0.6 },
-        colors: ['#ffde00', '#00e5ff', '#ffffff'],
-      });
+      setTimeout(() => pushBubble(doc.id, '收到！理智 +10，谢谢博士！', '#ffde00'), 520);
+      confetti({ particleCount: 40, spread: 58, origin: { y: 0.6 }, colors: ['#ffde00', '#00e5ff', '#ffffff'] });
       onSendSanity(doc);
     } else if (kind === 'invite') {
       prtsAudio.playCombatAlert();
       sceneRef.current.fireBeam({ x: fromPt.x, y: fromPt.y }, { x: toPt.x, y: toPt.y }, '#ff334b');
       sceneRef.current.triggerUnitCelebrate(myProfile.id, 2.4);
       sceneRef.current.triggerUnitCelebrate(doc.id, 2.6);
-      pushBubble(myProfile.id, `⚔️ 发起联合突袭演习！`, '#ff334b');
-      setTimeout(() => pushBubble(doc.id, `作战讯号已锁定，随时出击！`, '#ff334b'), 550);
+      pushBubble(myProfile.id, '⚔️ 发起联合突袭切磋！', '#ff334b');
+      setTimeout(() => pushBubble(doc.id, '作战暗号已接收，随时入队！', '#ff334b'), 520);
       onSendInvite(doc);
     } else {
-      // Walk right beside the doctor and greet with operator quote!
       prtsAudio.playClick();
-      const approachLat = dLat - 0.00055;
-      const approachLng = dLng - 0.00055;
-      waypointRef.current = { lat: approachLat, lng: approachLng, targetDocId: doc.id };
+      waypointRef.current = { lat: dLat - 0.00045, lng: dLng - 0.00045, targetDocId: doc.id };
       sceneRef.current.fireBeam({ x: fromPt.x, y: fromPt.y }, { x: toPt.x, y: toPt.y }, '#00e5ff');
       sceneRef.current.triggerUnitCelebrate(doc.id, 2.2);
-      const quote = myProfile.assistant.quote || '博士，附近发现罗德岛友方干员！';
-      pushBubble(myProfile.id, `👋 ${quote.slice(0, 22)}`, '#00e5ff', 3600);
+      pushBubble(myProfile.id, `👋 ${(myProfile.assistant.quote || '附近发现友方博士！').slice(0, 22)}`, '#00e5ff', 3500);
       setTimeout(
-        () => pushBubble(doc.id, `✨ ${(doc.assistant.quote || '收到问候！').slice(0, 22)}`, doc.assistant.color, 3600),
-        650,
+        () => pushBubble(doc.id, `✨ ${(doc.assistant.quote || '收到问候！').slice(0, 22)}`, doc.assistant.color, 3500),
+        620,
       );
-      onSendGreet?.(doc, `在战术地图上向你打了个招呼！（${myProfile.assistant.cnName}）`);
+      onSendGreet?.(doc, `在战术地图上带着 3D 小队向你打了个招呼！（${myProfile.assistant.cnName}）`);
     }
   };
 
@@ -536,10 +809,8 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
     active3DDoctors.find((d) => d.id === lockedDoctorId) ||
     active3DDoctors.find((d) => d.id === nearbyPromptDocId) ||
     null;
-
   const focusedBadge = focusedDoctor ? badges.find((b) => b.id === focusedDoctor.id) : null;
 
-  // Holdable D-pad button bindings (works smoothly on both touch & mouse!)
   const bindHold = (dir: keyof typeof keysRef.current) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
@@ -547,46 +818,58 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
       waypointRef.current = null;
       keysRef.current[dir] = true;
     },
-    onPointerUp: () => {
-      keysRef.current[dir] = false;
-    },
-    onPointerLeave: () => {
-      keysRef.current[dir] = false;
-    },
-    onPointerCancel: () => {
-      keysRef.current[dir] = false;
-    },
+    onPointerUp: () => { keysRef.current[dir] = false; },
+    onPointerLeave: () => { keysRef.current[dir] = false; },
+    onPointerCancel: () => { keysRef.current[dir] = false; },
   });
 
   return (
     <>
-      {/* 1. Single Shared Transparent Three.js WebGL Overlay (pointer-events-none so Leaflet pan/zoom works natively) */}
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none z-[340]"
-      />
+      {/* 1. Single Shared Transparent Three.js WebGL Layer */}
+      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none z-[340]" />
 
-      {/* 2. Synchronized Floating PRTS Nameplates & Speech Bubbles */}
+      {/* 2. Synchronized Crate Labels + Operator Nameplates + Speech Bubbles */}
       <div className="absolute inset-0 pointer-events-none z-[355] overflow-hidden">
+        {/* Collectible Street Crates clickable tags */}
+        {crateTags.map((cr) => (
+          <button
+            key={cr.id}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              const target = cratesRef.current.find((c) => c.id === cr.id);
+              if (target) {
+                prtsAudio.playClick();
+                waypointRef.current = { lat: target.lat, lng: target.lng, targetCrateId: target.id };
+                pushBubble(myProfile.id, `🏃 小队前往回收 ${target.label}`, target.color, 2200);
+              }
+            }}
+            style={{
+              transform: `translate3d(${Math.round(cr.x)}px, ${Math.round(cr.y)}px, 0)`,
+              borderColor: `${cr.color}88`,
+              color: cr.color,
+            }}
+            className="pointer-events-auto absolute top-0 left-0 -translate-x-1/2 translate-y-2 px-1.5 py-0.5 rounded bg-[#070c14]/90 border text-[9px] font-mono font-bold whitespace-nowrap shadow-lg hover:scale-110 transition-transform will-change-transform"
+          >
+            {cr.label}
+          </button>
+        ))}
+
+        {/* Operator Nameplates & Speech Bubbles */}
         {badges.map((b) => (
           <div
             key={b.id}
-            style={{
-              transform: `translate3d(${Math.round(b.x)}px, ${Math.round(b.y)}px, 0)`,
-            }}
+            style={{ transform: `translate3d(${Math.round(b.x)}px, ${Math.round(b.y)}px, 0)` }}
             className="absolute top-0 left-0 will-change-transform"
           >
-            {/* Floating Speech Bubble above head */}
             {b.bubble && (
               <div
-                className="absolute -translate-x-1/2 -top-[104px] px-2.5 py-1 rounded-md bg-[#09111f]/95 border text-[10px] font-mono text-white whitespace-nowrap shadow-[0_4px_18px_rgba(0,0,0,0.75)] backdrop-blur-md animate-in fade-in zoom-in-95"
+                className="absolute -translate-x-1/2 -top-[116px] px-2.5 py-1 rounded-md bg-[#080f1d]/95 border text-[10px] font-mono text-white whitespace-nowrap shadow-[0_6px_22px_rgba(0,0,0,0.8)] backdrop-blur-md animate-in fade-in zoom-in-95"
                 style={{ borderColor: b.accent }}
               >
                 {b.bubble}
               </div>
             )}
-
-            {/* Compact Ground Nameplate Pill under pedestal */}
             <button
               type="button"
               onClick={(e) => {
@@ -602,16 +885,16 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
                   }
                 }
               }}
-              className={`pointer-events-auto absolute -translate-x-1/2 top-2 px-2 py-0.5 rounded bg-[#080d16]/90 border text-[10px] font-mono whitespace-nowrap flex items-center gap-1 shadow-lg transition-all hover:scale-105 ${
+              className={`pointer-events-auto absolute -translate-x-1/2 top-2 px-2 py-0.5 rounded bg-[#070c15]/92 border text-[10px] font-mono whitespace-nowrap flex items-center gap-1 shadow-lg transition-all hover:scale-105 ${
                 b.isSelf
-                  ? 'border-[#ffde00]/80 text-[#ffde00] font-bold'
+                  ? 'border-[#ffde00]/90 text-[#ffde00] font-bold shadow-[0_0_12px_rgba(255,222,0,0.22)]'
                   : b.isSelected
-                  ? 'border-[#00e5ff] text-white shadow-[0_0_12px_rgba(0,229,255,0.4)] font-bold'
+                  ? 'border-[#00e5ff] text-white shadow-[0_0_14px_rgba(0,229,255,0.45)] font-bold'
                   : 'border-slate-700/90 text-slate-200 hover:border-[#00e5ff]/70'
               }`}
             >
               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: b.accent }} />
-              <span className="max-w-[78px] truncate">{b.isSelf ? `YOU · ${b.sub}` : b.name}</span>
+              <span className="max-w-[84px] truncate">{b.isSelf ? `YOU · ${b.sub}` : b.name}</span>
               {!b.isSelf && b.distance !== undefined && (
                 <span className="text-[9px] text-[#00e5ff]">
                   {b.distance < 1000 ? `${b.distance}m` : `${(b.distance / 1000).toFixed(1)}k`}
@@ -622,68 +905,105 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         ))}
       </div>
 
-      {/* 3. Direct On-Map Target Interaction Action Bar (appears when locked or near another 3D Doctor!) */}
-      {focusedDoctor && focusedBadge && (
-        <div
-          className="absolute z-[390] pointer-events-auto left-1/2 -translate-x-1/2 top-16 sm:top-16 max-w-[calc(100vw-1.5rem)] animate-in fade-in slide-in-from-top-2"
-        >
-          <div className="bg-[#0b1322]/95 border border-[#00e5ff]/60 rounded-lg px-2.5 py-2 shadow-[0_0_25px_rgba(0,229,255,0.28)] backdrop-blur-md flex flex-wrap items-center justify-center gap-1.5 font-mono text-xs">
-            <div className="flex items-center gap-1.5 pr-2 border-r border-slate-700/80">
+      {/* 3. Compact Clue 1-7 Street Collection Bar (top-left under telemetry) */}
+      <div className="absolute top-[54px] left-2.5 z-[375] pointer-events-auto flex items-center gap-1.5 bg-[#080e1a]/88 border border-slate-800/90 rounded-lg px-2 py-1 backdrop-blur-md shadow-lg font-mono">
+        <Scroll size={11} className="text-[#ffde00] shrink-0" />
+        <span className="text-[10px] text-slate-400 hidden sm:inline">线索</span>
+        <div className="flex items-center gap-0.5">
+          {[1, 2, 3, 4, 5, 6, 7].map((n) => {
+            const owned = collectedClues.includes(n);
+            return (
               <span
-                className="w-2 h-2 rounded-full animate-pulse"
-                style={{ backgroundColor: focusedDoctor.assistant.color }}
-              />
+                key={n}
+                className={`w-4 h-4 rounded text-[9px] font-bold flex items-center justify-center border transition-all ${
+                  owned
+                    ? 'bg-[#ffde00]/25 text-[#ffde00] border-[#ffde00]/70 shadow-[0_0_6px_rgba(255,222,0,0.3)]'
+                    : 'bg-slate-900/90 text-slate-600 border-slate-800'
+                }`}
+              >
+                {n}
+              </span>
+            );
+          })}
+        </div>
+        {walkOffsetMeters > 20 && (
+          <div className="flex items-center gap-1 pl-1.5 ml-1 border-l border-slate-700/80">
+            {onSyncWalkedPosition && (
+              <button
+                type="button"
+                onClick={() => {
+                  prtsAudio.playPRTSBoot();
+                  onSyncWalkedPosition(avatarPosRef.current.lat, avatarPosRef.current.lng);
+                  onNotify?.('📡 已将 3D 小队当前坐标同步广播至雷达', 'cyan');
+                }}
+                className="px-1.5 py-0.5 rounded bg-[#00e5ff]/20 hover:bg-[#00e5ff]/35 text-[#00e5ff] border border-[#00e5ff]/50 text-[9px] font-bold flex items-center gap-0.5 whitespace-nowrap"
+              >
+                <Radio size={9} /> 同步
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                prtsAudio.playClick();
+                avatarPosRef.current = { lat: safeBaseLat, lng: safeBaseLng };
+                trailRef.current = [];
+                waypointRef.current = null;
+                setWalkOffsetMeters(0);
+                map?.flyTo([safeBaseLat, safeBaseLng], map.getZoom(), { duration: 0.6 });
+              }}
+              className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[9px] flex items-center gap-0.5 whitespace-nowrap"
+              title="回到真实坐标"
+            >
+              <Compass size={9} /> 归位
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 4. On-Map Target Quick Interaction Bar (when locked or close to another Doctor) */}
+      {focusedDoctor && focusedBadge && (
+        <div className="absolute z-[395] pointer-events-auto left-1/2 -translate-x-1/2 top-[92px] sm:top-[58px] max-w-[calc(100vw-1rem)] animate-in fade-in slide-in-from-top-2">
+          <div className="bg-[#091120]/96 border border-[#00e5ff]/65 rounded-xl px-2.5 py-1.5 shadow-[0_0_28px_rgba(0,229,255,0.3)] backdrop-blur-xl flex flex-wrap items-center justify-center gap-1.5 font-mono text-xs">
+            <div className="flex items-center gap-1.5 pr-2 border-r border-slate-700/80">
+              <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: focusedDoctor.assistant.color }} />
               <span className="font-bold text-white text-[11px]">{focusedDoctor.name}</span>
               <span className="text-[10px] text-[#00e5ff]">({focusedDoctor.assistant.cnName})</span>
-              {focusedBadge.distance !== undefined && (
-                <span className="text-[10px] text-[#ffde00] font-bold">
-                  {focusedBadge.distance < 1000
-                    ? `${focusedBadge.distance}m`
-                    : `${(focusedBadge.distance / 1000).toFixed(1)}km`}
-                </span>
-              )}
             </div>
-
             <button
               type="button"
               onClick={() => fireInteraction(focusedDoctor, 'sanity')}
-              className="px-2.5 py-1 rounded bg-[#ffde00]/20 hover:bg-[#ffde00]/35 text-[#ffde00] border border-[#ffde00]/60 text-[11px] font-bold flex items-center gap-1 transition-all active:scale-95"
+              className="px-2.5 py-1 rounded-md bg-[#ffde00]/20 hover:bg-[#ffde00]/35 text-[#ffde00] border border-[#ffde00]/60 text-[11px] font-bold flex items-center gap-1 active:scale-95"
             >
-              <Zap size={12} /> <span>理智光束</span>
+              <Zap size={12} /> 理智光束
             </button>
-
             <button
               type="button"
               onClick={() => fireInteraction(focusedDoctor, 'invite')}
-              className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 text-[11px] font-bold flex items-center gap-1 transition-all active:scale-95"
+              className="px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 border border-rose-500/50 text-[11px] font-bold flex items-center gap-1 active:scale-95"
             >
-              <Swords size={12} /> <span>演习</span>
+              <Swords size={12} /> 演习
             </button>
-
             <button
               type="button"
               onClick={() => fireInteraction(focusedDoctor, 'greet')}
-              className="px-2.5 py-1 rounded bg-[#00e5ff]/20 hover:bg-[#00e5ff]/35 text-[#00e5ff] border border-[#00e5ff]/50 text-[11px] font-bold flex items-center gap-1 transition-all active:scale-95"
+              className="px-2.5 py-1 rounded-md bg-[#00e5ff]/20 hover:bg-[#00e5ff]/35 text-[#00e5ff] border border-[#00e5ff]/50 text-[11px] font-bold flex items-center gap-1 active:scale-95"
             >
-              <Hand size={12} /> <span>贴贴问候</span>
+              <Hand size={12} /> 贴贴
             </button>
-
             <button
               type="button"
               onClick={() => {
                 prtsAudio.playClick();
                 onSelectDoctor(focusedDoctor);
               }}
-              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-[11px] font-bold flex items-center gap-1 transition-all"
+              className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-600 text-[11px] font-bold flex items-center gap-1"
             >
-              <Box size={12} className="text-[#00e5ff]" /> <span>完整档案</span>
+              <Box size={12} className="text-[#00e5ff]" /> 档案
             </button>
-
             <button
               type="button"
               onClick={() => setLockedDoctorId(null)}
-              className="px-1.5 py-1 text-slate-400 hover:text-white text-[11px]"
-              title="取消锁定"
+              className="px-1 text-slate-400 hover:text-white text-xs"
             >
               ✕
             </button>
@@ -691,171 +1011,179 @@ export const TacticalMap3DLayer: React.FC<TacticalMap3DLayerProps> = ({
         </div>
       )}
 
-      {/* 4. On-Map 3D Controller Dock (Bottom-Left on Desktop, Compact Collapsible Touch Pad on Mobile) */}
-      <div className="absolute left-3 bottom-[76px] sm:bottom-[82px] z-[395] pointer-events-auto flex flex-col items-start gap-1.5 font-mono select-none">
-        {showDpad ? (
-          <div className="bg-[#0b1322]/92 border border-[#00e5ff]/45 rounded-xl p-2.5 shadow-[0_8px_28px_rgba(0,0,0,0.75)] backdrop-blur-md flex items-center gap-3">
-            {/* Touch & Mouse Holdable Tactical D-Pad */}
-            <div className="grid grid-cols-3 gap-1 w-[98px] h-[98px] touch-none">
-              <div />
-              <button
-                type="button"
-                {...bindHold('up')}
-                className="rounded bg-[#132036] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center shadow touch-none"
-                title="向北移动 (W / ↑)"
-              >
-                <ArrowUp size={15} />
-              </button>
-              <div />
-
-              <button
-                type="button"
-                {...bindHold('left')}
-                className="rounded bg-[#132036] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center shadow touch-none"
-                title="向西移动 (A / ←)"
-              >
-                <ArrowLeft size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  prtsAudio.playClick();
-                  sceneRef.current?.triggerUnitCelebrate(myProfile.id, 2.2);
-                  pushBubble(myProfile.id, myProfile.assistant.quote.slice(0, 24), '#ffde00');
-                }}
-                className="rounded bg-[#ffde00]/20 hover:bg-[#ffde00]/35 border border-[#ffde00]/60 text-[#ffde00] flex items-center justify-center text-[9px] font-black"
-                title="干员互动动作"
-              >
-                ACT
-              </button>
-              <button
-                type="button"
-                {...bindHold('right')}
-                className="rounded bg-[#132036] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center shadow touch-none"
-                title="向东移动 (D / →)"
-              >
-                <ArrowRight size={15} />
-              </button>
-
-              <div />
-              <button
-                type="button"
-                {...bindHold('down')}
-                className="rounded bg-[#132036] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center shadow touch-none"
-                title="向南移动 (S / ↓)"
-              >
-                <ArrowDown size={15} />
-              </button>
-              <div />
-            </div>
-
-            {/* Tactical Quick Toggles */}
-            <div className="flex flex-col gap-1.5 min-w-[152px]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-bold text-[#00e5ff] flex items-center gap-1 whitespace-nowrap">
-                  <Crosshair size={11} /> 3D 地图操控
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowDpad(false)}
-                  className="text-[10px] text-slate-400 hover:text-white px-1"
-                  title="收起摇杆面板"
-                >
-                  —
-                </button>
-              </div>
-              <div className="text-[9px] text-slate-400 leading-tight whitespace-nowrap">
-                点击地图寻路 · WASD 奔跑
-              </div>
-
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    prtsAudio.playClick();
-                    setDisplayMode((m) => (m === 'hologram' ? 'standard' : 'hologram'));
-                  }}
-                  className={`flex-1 py-1 px-1.5 rounded text-[10px] border font-bold flex items-center justify-center gap-1 whitespace-nowrap ${
-                    displayMode === 'hologram'
-                      ? 'bg-[#00e5ff] text-slate-950 border-[#00e5ff]'
-                      : 'bg-slate-900 text-cyan-300 border-slate-700 hover:border-cyan-500'
-                  }`}
-                >
-                  <Sparkles size={10} className="shrink-0" /> 全息
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    prtsAudio.playClick();
-                    setFollowCamera((f) => !f);
-                  }}
-                  className={`flex-1 py-1 px-1.5 rounded text-[10px] border font-bold whitespace-nowrap ${
-                    followCamera
-                      ? 'bg-[#ffde00]/25 text-[#ffde00] border-[#ffde00]'
-                      : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-slate-200'
-                  }`}
-                >
-                  跟随
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    prtsAudio.playClick();
-                    setStance((s) => (s === 'auto' ? 'run' : s === 'run' ? 'rig' : 'auto'));
-                  }}
-                  className="py-1 px-1.5 rounded text-[10px] border bg-slate-900 text-slate-300 border-slate-700 hover:border-[#00e5ff] whitespace-nowrap"
-                  title="切换常驻姿态"
-                >
-                  {stance === 'auto' ? '自动' : stance === 'run' ? '奔跑' : '动作'}
-                </button>
-              </div>
-
-              {walkOffsetMeters > 15 && (
-                <div className="flex items-center gap-1 pt-0.5">
-                  {onSyncWalkedPosition && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        prtsAudio.playPRTSBoot();
-                        onSyncWalkedPosition(avatarPosRef.current.lat, avatarPosRef.current.lng);
-                        pushBubble(myProfile.id, '📡 已将新坐标广播至雷达', '#00e5ff');
-                      }}
-                      className="flex-1 py-1 px-1.5 rounded bg-[#00e5ff]/20 hover:bg-[#00e5ff]/35 text-[#00e5ff] border border-[#00e5ff]/50 text-[9px] font-bold flex items-center justify-center gap-1"
-                    >
-                      <Radio size={9} /> 同步信标
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      prtsAudio.playClick();
-                      avatarPosRef.current = { lat: baseLat, lng: baseLng };
-                      waypointRef.current = null;
-                      setWalkOffsetMeters(0);
-                      map?.flyTo([baseLat, baseLng], map.getZoom(), { duration: 0.6 });
-                    }}
-                    className="py-1 px-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[9px] flex items-center gap-0.5"
-                    title="返回真实 GPS 位置"
-                  >
-                    <Compass size={9} /> 归位
-                  </button>
-                </div>
-              )}
-            </div>
+      {/* 5. Optional Touch D-Pad (only visible when user toggles 🎮 摇杆) */}
+      {showDpad && (
+        <div className="absolute left-3 bottom-[76px] z-[392] pointer-events-auto bg-[#091120]/90 border border-[#00e5ff]/45 rounded-2xl p-2 shadow-2xl backdrop-blur-md">
+          <div className="grid grid-cols-3 gap-1 w-[104px] h-[104px] touch-none">
+            <div />
+            <button type="button" {...bindHold('up')} className="rounded-lg bg-[#132138] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center touch-none">
+              <ArrowUp size={16} />
+            </button>
+            <div />
+            <button type="button" {...bindHold('left')} className="rounded-lg bg-[#132138] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center touch-none">
+              <ArrowLeft size={16} />
+            </button>
+            <button
+              type="button"
+              onClick={triggerSquadShowcase}
+              className="rounded-lg bg-[#ffde00]/20 border border-[#ffde00]/60 text-[#ffde00] text-[9px] font-black flex items-center justify-center"
+            >
+              SHOW
+            </button>
+            <button type="button" {...bindHold('right')} className="rounded-lg bg-[#132138] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center touch-none">
+              <ArrowRight size={16} />
+            </button>
+            <div />
+            <button type="button" {...bindHold('down')} className="rounded-lg bg-[#132138] active:bg-[#00e5ff] active:text-slate-950 border border-[#00e5ff]/40 text-[#00e5ff] flex items-center justify-center touch-none">
+              <ArrowDown size={16} />
+            </button>
+            <div />
           </div>
-        ) : (
+        </div>
+      )}
+
+      {/* 6. Game-Grade Floating Bottom Tactical Skill Dock (Clean, Uncluttered, Works on All Devices!) */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[405] pointer-events-auto max-w-[calc(100vw-6rem)]">
+        <div className="bg-[#09101d]/92 border border-[#00e5ff]/35 rounded-2xl px-2 py-1.5 shadow-[0_8px_32px_rgba(0,0,0,0.8)] backdrop-blur-xl flex items-center gap-1 sm:gap-1.5 font-mono">
+          <button
+            type="button"
+            onClick={fireSonarPulse}
+            className="px-2.5 py-1.5 rounded-xl bg-[#00e5ff]/15 hover:bg-[#00e5ff]/30 text-[#00e5ff] border border-[#00e5ff]/50 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap active:scale-95 transition-all"
+            title="释放全图 3D 声呐脉冲波 (快捷键 1)"
+          >
+            <Radar size={14} />
+            <span>声呐波</span>
+          </button>
+
           <button
             type="button"
             onClick={() => {
               prtsAudio.playClick();
-              setShowDpad(true);
+              setSquadMode((v) => !v);
+              onNotify?.(squadMode ? '已切换为单人潜行模式' : '已展开罗德岛 3 人编队跟随！', 'cyan');
             }}
-            className="px-2.5 py-1.5 rounded-lg bg-[#0b1322]/92 border border-[#00e5ff]/50 text-[#00e5ff] text-[11px] font-bold shadow-lg backdrop-blur-md flex items-center gap-1.5"
+            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap active:scale-95 transition-all ${
+              squadMode
+                ? 'bg-[#ffde00]/20 text-[#ffde00] border-[#ffde00]/60'
+                : 'bg-slate-900/90 text-slate-300 border-slate-700'
+            }`}
+            title="切换 3 人战术小队编队跟随 / 单人模式 (快捷键 2)"
           >
-            <Crosshair size={13} /> 展开 3D 摇杆
+            <Users size={14} />
+            <span className="hidden sm:inline">{squadMode ? '3人小队' : '单人'}</span>
           </button>
-        )}
+
+          <button
+            type="button"
+            onClick={triggerSquadShowcase}
+            className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-amber-300 border border-slate-700 hover:border-amber-400/60 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap active:scale-95 transition-all"
+            title="全队播放干员招牌动作与台词 (快捷键 3)"
+          >
+            <Sparkles size={14} />
+            <span className="hidden sm:inline">招牌动作</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              prtsAudio.playClick();
+              setDisplayMode((m) => (m === 'hologram' ? 'standard' : 'hologram'));
+            }}
+            className={`px-2 py-1.5 rounded-xl text-[11px] font-bold border flex items-center gap-1 whitespace-nowrap active:scale-95 transition-all ${
+              displayMode === 'hologram'
+                ? 'bg-cyan-400 text-slate-950 border-cyan-300'
+                : 'bg-slate-900/90 text-cyan-300 border-slate-700'
+            }`}
+            title="切换 3D 全息投影着色器"
+          >
+            <Box size={14} />
+            <span className="hidden md:inline">全息</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCapturePoster}
+            className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#ffde00] to-amber-400 text-slate-950 font-black text-[11px] flex items-center gap-1 whitespace-nowrap shadow-[0_0_14px_rgba(255,222,0,0.35)] active:scale-95 transition-all"
+            title="生成实时 3D 战术打卡战报海报 (快捷键 4)"
+          >
+            <Camera size={14} />
+            <span>打卡海报</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              prtsAudio.playClick();
+              setShowDpad((v) => !v);
+            }}
+            className={`p-1.5 rounded-xl border transition-all ${
+              showDpad
+                ? 'bg-[#00e5ff]/20 text-[#00e5ff] border-[#00e5ff]'
+                : 'bg-slate-900/90 text-slate-400 border-slate-700 hover:text-white'
+            }`}
+            title="展开/收起屏幕方向摇杆 (也可直接点击地图寻路或按 WASD)"
+          >
+            <Gamepad2 size={15} />
+          </button>
+        </div>
       </div>
+
+      {/* 7. Shareable 3D Tactical Poster Preview Modal */}
+      {posterUrl && (
+        <div className="fixed inset-0 z-[560] flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in">
+          <div className="w-full max-w-2xl bg-[#0b1220] border border-[#ffde00]/60 rounded-xl overflow-hidden shadow-[0_0_45px_rgba(255,222,0,0.22)] font-mono">
+            <div className="px-4 py-3 bg-[#10192b] border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#ffde00]">
+                <Camera size={14} />
+                <span>PRTS // 3D 战术实景打卡海报已生成</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPosterUrl(null)}
+                className="text-slate-400 hover:text-white p-1"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <img
+                src={posterUrl}
+                alt="PRTS Tactical Share Poster"
+                className="w-full rounded-lg border border-slate-700 shadow-xl"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-400">
+                  可直接保存高清 PNG 分享到明日方舟同好群 / 贴吧 / B站！
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = `【PRTS 3D 方舟雷达打卡】博士 ${myProfile.name} (Lv.${myProfile.level} · ${myProfile.server}) UID: ${myProfile.uid}，正带着 3D ${myProfile.assistant.cnName} 小队在「${locationName}」巡逻，已收集线索 ${collectedClues.length}/7！来和我连线互送理智吧！`;
+                      navigator.clipboard.writeText(text).catch(() => {});
+                      setCopiedShareText(true);
+                      prtsAudio.playClick();
+                      setTimeout(() => setCopiedShareText(false), 2000);
+                    }}
+                    className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-xs font-bold flex items-center gap-1.5"
+                  >
+                    {copiedShareText ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                    <span>{copiedShareText ? '已复制分享文案' : '复制群聊安利文案'}</span>
+                  </button>
+                  <a
+                    href={posterUrl}
+                    download={`PRTS_3D_Poster_${myProfile.uid}.png`}
+                    onClick={() => prtsAudio.playSanityChime()}
+                    className="px-4 py-2 rounded-lg bg-[#ffde00] hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow"
+                  >
+                    <Download size={13} /> 保存高清海报 PNG
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };
