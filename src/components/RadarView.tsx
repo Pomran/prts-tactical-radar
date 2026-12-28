@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Compass,
   Copy,
+  MapPin,
   Navigation,
   Search,
   Users,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { DoctorProfile, RadarFilter } from '../types';
 import { prtsAudio } from '../utils/audio';
+import { isOutOfChina } from '../utils/geoutils';
 import { esc, safeColor } from '../utils/html';
 
 const TacticalMap3DLayer = lazy(() => import('./TacticalMap3DLayer'));
@@ -21,6 +23,7 @@ const TacticalMap3DLayer = lazy(() => import('./TacticalMap3DLayer'));
 interface RadarViewProps {
   myProfile: DoctorProfile;
   nearbyDoctors: DoctorProfile[];
+  locationName?: string;
   onSelectDoctor: (doc: DoctorProfile) => void;
   onSendSanity: (doc: DoctorProfile) => void;
   onSendGreet?: (doc: DoctorProfile, msg: string) => void;
@@ -32,6 +35,7 @@ interface RadarViewProps {
 export const RadarView: React.FC<RadarViewProps> = ({
   myProfile,
   nearbyDoctors,
+  locationName,
   onSelectDoctor,
   onSendSanity,
   onSendGreet,
@@ -43,6 +47,9 @@ export const RadarView: React.FC<RadarViewProps> = ({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const [mapInstance, setMapInstance] = useState<L.Map | null>(null);
   const markersGroupRef = useRef<L.LayerGroup | null>(null);
+  const tileGroupRef = useRef<L.LayerGroup | null>(null);
+  const tileProviderRef = useRef<'amap' | 'global' | null>(null);
+  const amapFailedRef = useRef(false);
   const radarCircleRef = useRef<L.Circle | null>(null);
   const offsetCircleRef = useRef<L.Circle | null>(null);
 
@@ -54,34 +61,109 @@ export const RadarView: React.FC<RadarViewProps> = ({
 
   const activeRadius = myProfile.offsetRadiusMeters || 300;
 
-  // Initialize Leaflet Map
+  // Initialize Leaflet Map with dual-engine global/CN tiles + ResizeObserver + proper cleanup
   useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return;
+    const container = mapContainerRef.current;
+    if (!container) return;
+
     const centerLat = myProfile.isCamouflaged && myProfile.jitterLat ? myProfile.jitterLat : myProfile.lat;
     const centerLng = myProfile.isCamouflaged && myProfile.jitterLng ? myProfile.jitterLng : myProfile.lng;
     const safeLat = Number.isFinite(centerLat) ? centerLat : 31.1925;
     const safeLng = Number.isFinite(centerLng) ? centerLng : 121.3039;
 
-    const map = L.map(mapContainerRef.current, {
+    const map = L.map(container, {
       center: [safeLat, safeLng],
       zoom: 15,
       zoomControl: false,
       attributionControl: false,
     });
 
-    L.tileLayer(
-      'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
-      { maxZoom: 18, subdomains: '1234', attribution: '' },
-    ).addTo(map);
+    const tileGroup = L.layerGroup().addTo(map);
+    tileGroupRef.current = tileGroup;
+    tileProviderRef.current = null;
+
+    const applyTileProvider = (lat: number, lng: number) => {
+      const want: 'amap' | 'global' =
+        !amapFailedRef.current && !isOutOfChina(lat, lng) ? 'amap' : 'global';
+      if (tileProviderRef.current === want) return;
+      tileProviderRef.current = want;
+      tileGroup.clearLayers();
+
+      if (want === 'amap') {
+        let errorCount = 0;
+        const amap = L.tileLayer(
+          'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}',
+          {
+            maxZoom: 18,
+            subdomains: '1234',
+            className: 'prts-amap-tile',
+            attribution: '',
+          },
+        );
+        amap.on('tileerror', () => {
+          errorCount += 1;
+          if (errorCount >= 3 && !amapFailedRef.current) {
+            amapFailedRef.current = true;
+            const c = map.getCenter();
+            applyTileProvider(c.lat, c.lng);
+          }
+        });
+        tileGroup.addLayer(amap);
+      } else {
+        const base = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+          {
+            maxNativeZoom: 16,
+            maxZoom: 18,
+            className: 'prts-dark-tile',
+            attribution: '',
+          },
+        );
+        const labels = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+          {
+            maxNativeZoom: 16,
+            maxZoom: 18,
+            className: 'prts-dark-tile',
+            attribution: '',
+          },
+        );
+        tileGroup.addLayer(base);
+        tileGroup.addLayer(labels);
+      }
+    };
+
+    applyTileProvider(safeLat, safeLng);
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      applyTileProvider(c.lat, c.lng);
+    });
 
     markersGroupRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
     setMapInstance(map);
 
-    const onResize = () => map.invalidateSize();
-    setTimeout(onResize, 120);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    const invalidate = () => map.invalidateSize({ animate: false });
+    const t1 = setTimeout(invalidate, 80);
+    const t2 = setTimeout(invalidate, 320);
+    const ro = new ResizeObserver(invalidate);
+    ro.observe(container);
+    window.addEventListener('resize', invalidate);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      ro.disconnect();
+      window.removeEventListener('resize', invalidate);
+      map.remove();
+      mapInstanceRef.current = null;
+      markersGroupRef.current = null;
+      tileGroupRef.current = null;
+      tileProviderRef.current = null;
+      radarCircleRef.current = null;
+      offsetCircleRef.current = null;
+      setMapInstance(null);
+    };
   }, []);
 
   // Update subtle range circles + 2D fallback markers (for units beyond 3D budget)
@@ -221,12 +303,17 @@ export const RadarView: React.FC<RadarViewProps> = ({
           <ChevronRight size={14} className="text-slate-400" />
         </button>
 
-        {isLocating && (
+        {isLocating ? (
           <div className="h-8 px-3 rounded-full bg-[#0d131f]/80 border border-white/10 backdrop-blur-xl flex items-center gap-1.5 text-[11px] text-slate-300">
             <Compass size={12} className="text-[#00e5ff] animate-spin" style={{ animationDuration: '2.5s' }} />
             <span>定位中</span>
           </div>
-        )}
+        ) : locationName ? (
+          <div className="hidden sm:flex h-8 px-3 rounded-full bg-[#0d131f]/78 border border-white/10 backdrop-blur-xl items-center gap-1.5 text-[11px] text-slate-300 max-w-[220px]">
+            <MapPin size={12} className="text-[#00e5ff] shrink-0" />
+            <span className="truncate">{locationName}</span>
+          </div>
+        ) : null}
       </div>
 
       {/* Subtle Whisper Hint when no Doctor is selected (fades quietly at top-right on desktop) */}

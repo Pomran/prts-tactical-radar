@@ -176,10 +176,13 @@
   font-family: inherit !important;
 }
 
-/* Night-mode: invert AMap day tiles into a dark minimal line-style map.
-   Applied to the tile pane ONLY so markers/popups keep original colors. */
-.leaflet-tile-pane {
-  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.35);
+/* Night-mode filter applied ONLY to AMap day tiles; native dark global tiles stay dark */
+.prts-amap-tile {
+  filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.88) saturate(0.38);
+}
+
+.prts-dark-tile {
+  filter: brightness(1.08) contrast(1.06);
 }
 
 /* Tactical Clean Marker Styles */

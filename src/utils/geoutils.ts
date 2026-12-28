@@ -31,8 +31,10 @@ export function applyJitter(lat: number, lng: number, radiusMeters: number = 300
 // 浏览器 navigator.geolocation 返回 WGS-84；高德瓦片是 GCJ-02。
 // 不转换直接画图会整体偏移 300~600 米。
 // ---------------------------------------------------------------------------
-const OUT_OF_CHINA = (lat: number, lng: number) =>
+export const isOutOfChina = (lat: number, lng: number): boolean =>
   lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271;
+
+const OUT_OF_CHINA = isOutOfChina;
 
 const transformLat = (x: number, y: number): number => {
   let ret = -100 + 2 * x + 3 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * Math.sqrt(Math.abs(x));

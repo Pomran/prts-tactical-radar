@@ -1056,6 +1056,7 @@ export default function App() {
           <RadarView
             myProfile={myProfile}
             nearbyDoctors={filteredDoctors}
+            locationName={locationName}
             onSelectDoctor={(doc) => setSelectedDoctor(doc)}
             onSendSanity={handleSendSanity}
             onSendGreet={(doc, msg) => {
